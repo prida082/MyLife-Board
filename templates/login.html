@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="th" class="">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>เข้าสู่ระบบ — LifeHub</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // กัน dark: variant ทำงานตาม OS (media) ทั้งที่หน้านี้เป็นธีมสว่างเสมอ
+    tailwind.config = {
+      darkMode: "class",
+      theme: { extend: { colors: { accent: "var(--accent)" } } },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+
+<body class="bg-slate-100 text-slate-800 min-h-screen flex items-center justify-center p-4">
+  <!-- ปุ่มสลับภาษา -->
+  <button id="lang-toggle"
+    class="fixed top-4 right-4 px-3 py-1.5 rounded-full text-sm font-semibold bg-white shadow-sm border border-slate-200 text-slate-700 hover:border-accent hover:shadow transition">
+    🌐 <span id="lang-label">EN</span>
+  </button>
+
+  <div class="w-full max-w-sm">
+    <!-- โลโก้ -->
+    <div class="text-center mb-6">
+      <div class="text-6xl mb-2">🏠</div>
+      <h1 class="text-3xl font-extrabold">LifeHub</h1>
+      <p class="text-sm opacity-60 mt-1" data-i18n="app_subtitle">แดชบอร์ดส่วนตัวทุกอย่างในที่เดียว</p>
+    </div>
+
+    <div class="bg-white rounded-3xl shadow-lg border border-slate-100 p-7">
+      <!-- สลับแท็บ เข้าสู่ระบบ / สมัครสมาชิก -->
+      <div class="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl mb-5 text-sm font-semibold">
+        <button id="tab-login" class="py-2 rounded-lg bg-white shadow" style="color: var(--accent-text)" data-i18n="login_tab">เข้าสู่ระบบ</button>
+        <button id="tab-register" class="py-2 rounded-lg opacity-60" data-i18n="register_tab">สมัครสมาชิก</button>
+      </div>
+
+      <div id="error-box" class="hidden mb-4 text-sm bg-rose-50 text-rose-600 border border-rose-200 rounded-xl px-4 py-2.5"></div>
+
+      <!-- ฟอร์มเข้าสู่ระบบ -->
+      <form id="form-login" class="space-y-4">
+        <div>
+          <label class="text-sm opacity-70" data-i18n="login_identifier">ชื่อผู้ใช้ หรือ อีเมล</label>
+          <input type="text" id="login-username" class="input mt-1" autocomplete="username" required />
+        </div>
+        <div>
+          <label class="text-sm opacity-70" data-i18n="password">รหัสผ่าน</label>
+          <input type="password" id="login-password" class="input mt-1" autocomplete="current-password" required />
+        </div>
+        <button type="submit" class="btn-accent w-full py-3 rounded-xl font-semibold" data-i18n="btn_login">เข้าสู่ระบบ</button>
+      </form>
+
+      <!-- ฟอร์มสมัครสมาชิก -->
+      <form id="form-register" class="space-y-4 hidden">
+        <div>
+          <label class="text-sm opacity-70" data-i18n="reg_email">อีเมล</label>
+          <input type="email" id="reg-email" class="input mt-1" autocomplete="email"
+                 placeholder="you@example.com" required />
+        </div>
+        <div>
+          <label class="text-sm opacity-70" data-i18n="reg_username">ชื่อผู้ใช้ (ภาษาอังกฤษ/ตัวเลข)</label>
+          <input type="text" id="reg-username" class="input mt-1" autocomplete="username"
+                 pattern="[a-zA-Z0-9_]{3,20}" title="a-z 0-9 _ (3–20)" required />
+        </div>
+        <div>
+          <label class="text-sm opacity-70" data-i18n="reg_display">ชื่อที่แสดง (ไม่บังคับ)</label>
+          <input type="text" id="reg-display-name" class="input mt-1" data-i18n-ph="reg_display_ph" placeholder="เช่น สมชาย ใจดี" />
+        </div>
+        <div>
+          <label class="text-sm opacity-70" data-i18n="reg_password">รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)</label>
+          <input type="password" id="reg-password" class="input mt-1" autocomplete="new-password" minlength="6" required />
+        </div>
+        <div>
+          <label class="text-sm opacity-70" data-i18n="reg_password2">ยืนยันรหัสผ่าน</label>
+          <input type="password" id="reg-password2" class="input mt-1" autocomplete="new-password" required />
+        </div>
+        <button type="submit" class="btn-accent w-full py-3 rounded-xl font-semibold" data-i18n="btn_register">สมัครสมาชิก</button>
+        <p class="text-xs opacity-50 text-center leading-relaxed" data-i18n="reg_note">สมัครเสร็จจะได้ข้อมูลตัวอย่างไว้ลองใช้งานทันที ลบหรือแก้ไขได้ทุกอย่างจากในแอป</p>
+      </form>
+    </div>
+
+    <p class="text-center text-xs opacity-40 mt-5">
+      🌤️ · 📰 · 💹 · 💰 · 📅
+    </p>
+  </div>
+
+  <script src="/static/js/i18n.js"></script>
+  <script>
+    "use strict";
+
+    const $ = (s) => document.querySelector(s);
+    const errorBox = $("#error-box");
+
+    // ภาษาจาก cookie (ก่อนล็อกอิน)
+    setLang(getCookieLang());
+    document.title = t("login_doc_title");
+    $("#lang-toggle").addEventListener("click", () => {
+      setLang(CURRENT_LANG === "th" ? "en" : "th");
+      setCookieLang(CURRENT_LANG);
+      document.title = t("login_doc_title");
+    });
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.remove("hidden");
+    }
+    function clearError() {
+      errorBox.classList.add("hidden");
+    }
+
+    function setMode(mode) {
+      const isLogin = mode === "login";
+      $("#form-login").classList.toggle("hidden", !isLogin);
+      $("#form-register").classList.toggle("hidden", isLogin);
+      const on = "py-2 rounded-lg bg-white shadow";
+      const off = "py-2 rounded-lg opacity-60";
+      $("#tab-login").className = isLogin ? on : off;
+      $("#tab-register").className = isLogin ? off : on;
+      if (isLogin) $("#tab-login").style.color = "var(--accent-text)";
+      else $("#tab-register").style.color = "var(--accent-text)";
+      if (!isLogin) $("#tab-login").style.color = "";
+      clearError();
+    }
+
+    $("#tab-login").addEventListener("click", () => setMode("login"));
+    $("#tab-register").addEventListener("click", () => setMode("register"));
+
+    async function post(path, data) {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const json = await res.json().catch(() => ({ ok: false, error: t("conn_error") }));
+      if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      return json.data;
+    }
+
+    $("#form-login").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      try {
+        await post("/api/auth/login", {
+          username: $("#login-username").value,
+          password: $("#login-password").value,
+        });
+        location.href = "/";
+      } catch (err) { showError(err.message); }
+    });
+
+    $("#form-register").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      if ($("#reg-password").value !== $("#reg-password2").value) {
+        return showError(t("password_mismatch"));
+      }
+      try {
+        await post("/api/auth/register", {
+          email: $("#reg-email").value,
+          username: $("#reg-username").value,
+          password: $("#reg-password").value,
+          display_name: $("#reg-display-name").value,
+        });
+        location.href = "/";
+      } catch (err) { showError(err.message); }
+    });
+  </script>
+</body>
+</html>

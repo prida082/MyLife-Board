@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="th" class="">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>พอร์ตโฟลิโอ — LifeHub</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: "class",
+      theme: { extend: { colors: { accent: "var(--accent)", "accent-hover": "var(--accent-hover)" } } },
+    };
+  </script>
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <style>
+    .owner-only { display: none !important; }
+    body.is-owner.show-edit .owner-only { display: revert !important; }
+    .exp-kind-badge { font-size: 11px; padding: 2px 8px; border-radius: 9999px; font-weight: 600; }
+  </style>
+</head>
+
+<body class="bg-slate-100 text-slate-800 dark:bg-slate-950 dark:text-slate-200 min-h-screen">
+
+  <!-- แถบโหมดเจ้าของ -->
+  <div id="owner-bar" class="owner-only fixed top-4 left-4 z-40 flex items-center gap-2 flex-wrap">
+    <span class="px-3 py-1.5 rounded-full text-xs font-bold accent-bg-soft accent-text bg-white/80 dark:bg-slate-900/80 backdrop-blur shadow-sm border border-slate-200 dark:border-slate-700">
+      ✏️ <span data-i18n="pf_owner_badge">โหมดเจ้าของ</span>
+    </span>
+    <button id="edit-toggle"
+      class="px-3 py-1.5 rounded-full text-xs font-semibold bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-700 hover:border-accent transition">
+      <span data-i18n="pf_edit_toggle_hide">🙈 ซ่อนปุ่มแก้ไข</span>
+    </button>
+    <button id="vis-toggle"
+      class="px-3 py-1.5 rounded-full text-xs font-semibold bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-700 hover:border-accent transition"
+      title="สลับการแชร์: ทุกคนที่มีลิงก์ ⇄ ส่วนตัว">
+      <span id="vis-label">🌐 ทุกคนที่มีลิงก์</span>
+    </button>
+    <button id="copy-link"
+      class="px-3 py-1.5 rounded-full text-xs font-semibold bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-700 hover:border-accent transition"
+      data-i18n="pf_copy_link">🔗 คัดลอกลิงก์</button>
+  </div>
+
+  <div id="content" class="max-w-4xl mx-auto px-4 py-10 md:py-16 space-y-10">
+
+    <!-- แนะนำตัว -->
+    <header class="text-center space-y-3 relative">
+      <span class="owner-only absolute top-0 right-0">
+        <button data-edit="about" class="p-2 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-accent transition text-sm" title="✏️">✏️</button>
+      </span>
+      <div id="pf-avatar" class="text-7xl">🙂</div>
+      <h1 id="pf-name" class="text-3xl md:text-4xl font-extrabold">…</h1>
+      <p id="pf-title" class="accent-text font-semibold text-lg"></p>
+      <p id="pf-about" class="opacity-70 max-w-xl mx-auto leading-relaxed"></p>
+      <!-- ชิปช่องทางติดต่อ (แสดงใต้คำแนะนำตัว) -->
+      <div id="contact-chips" class="flex gap-2 flex-wrap justify-center pt-1"></div>
+    </header>
+
+    <!-- ทักษะ -->
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-bold" data-i18n="pf_heading_skills">💪 ทักษะ</h2>
+        <button data-add="skill" class="owner-only btn-accent px-3 py-1.5 rounded-xl text-sm font-semibold" data-i18n="btn_add">เพิ่ม</button>
+      </div>
+      <div id="skills" class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800"></div>
+    </section>
+
+    <!-- ประสบการณ์ & การศึกษา -->
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-bold" data-i18n="pf_heading_exp">🗂️ ประสบการณ์ & การศึกษา</h2>
+        <button data-add="experience" class="owner-only btn-accent px-3 py-1.5 rounded-xl text-sm font-semibold" data-i18n="pf_btn_add_exp">+ เพิ่มประสบการณ์/การศึกษา</button>
+      </div>
+      <ul id="experiences" class="space-y-3"></ul>
+    </section>
+
+    <!-- ผลงาน -->
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-bold" data-i18n="pf_heading_items">📁 ผลงาน</h2>
+        <button data-add="item" class="owner-only btn-accent px-3 py-1.5 rounded-xl text-sm font-semibold" data-i18n="pf_btn_add_item">+ เพิ่มผลงาน</button>
+      </div>
+      <div id="items" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+    </section>
+
+    <!-- ช่องทางติดต่อ -->
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-xl font-bold" data-i18n="pf_heading_contact">📞 ช่องทางติดต่อ</h2>
+        <button data-add="contact" class="owner-only btn-accent px-3 py-1.5 rounded-xl text-sm font-semibold" data-i18n="pf_btn_add_contact">+ เพิ่มช่องทางติดต่อ</button>
+      </div>
+      <ul id="contacts" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></ul>
+    </section>
+
+    <footer class="text-center text-sm opacity-40 pt-6 border-t border-slate-200 dark:border-slate-800">
+      <span data-i18n="pf_built_with">สร้างด้วย</span> <a href="/" class="accent-text hover:underline">LifeHub</a> 🏠
+    </footer>
+  </div>
+
+  <!-- โมดัลฟอร์มแก้ไข -->
+  <div id="modal-overlay">
+    <form id="pf-form"
+      class="bg-white dark:bg-slate-900 rounded-2xl p-6 w-full max-w-md space-y-3 shadow-2xl border border-slate-100 dark:border-slate-800 max-h-[90vh] overflow-y-auto">
+      <h2 id="pf-form-title" class="text-lg font-bold"></h2>
+      <div id="pf-form-fields" class="space-y-3"></div>
+      <div class="flex gap-2 pt-2">
+        <button type="submit" class="btn-accent flex-1 py-2.5 rounded-xl font-semibold text-sm" data-i18n="save">บันทึก</button>
+        <button type="button" id="pf-form-cancel" class="px-4 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700" data-i18n="cancel">ยกเลิก</button>
+      </div>
+    </form>
+  </div>
+
+  <script src="/static/js/i18n.js"></script>
+  <script>
+    "use strict";
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    async function api(path, opts = {}) {
+      const init = { method: opts.method || "GET" };
+      if (opts.body !== undefined) {
+        init.headers = { "Content-Type": "application/json" };
+        init.body = JSON.stringify(opts.body);
+      }
+      const res = await fetch(path, init);
+      // หน้านี้เป็นสาธารณะ — 401 เกิดได้ปกติกับผู้เยี่ยมชม จึงโยน error อย่างเดียว ไม่เด้งไป /login
+      const json = await res.json().catch(() => ({ ok: false, error: t("conn_error") }));
+      if (!res.ok || !json.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      return json.data;
+    }
+    async function tryApi(path) {
+      try { return await api(path); } catch { return null; } // สำหรับ /me ของผู้เยี่ยมชม
+    }
+
+    const ACCENTS = {
+      indigo:  { main: "#6366f1", hover: "#4f46e5", soft: "rgba(99,102,241,.14)",  text: "#4f46e5", dark: "#a5b4fc" },
+      emerald: { main: "#10b981", hover: "#059669", soft: "rgba(16,185,129,.14)",  text: "#059669", dark: "#6ee7b7" },
+      rose:    { main: "#f43f5e", hover: "#e11d48", soft: "rgba(244,63,94,.14)",   text: "#e11d48", dark: "#fda4af" },
+      amber:   { main: "#f59e0b", hover: "#d97706", soft: "rgba(245,158,11,.16)",  text: "#b45309", dark: "#fcd34d" },
+      sky:     { main: "#0ea5e9", hover: "#0284c7", soft: "rgba(14,165,233,.14)",  text: "#0284c7", dark: "#7dd3fc" },
+      violet:  { main: "#8b5cf6", hover: "#7c3aed", soft: "rgba(139,92,246,.14)",  text: "#7c3aed", dark: "#c4b5fd" },
+    };
+
+    const state = { username: "", isOwner: false, showEdit: true, isPrivate: false,
+      info: {}, items: [], skills: [], exps: [], contacts: [] };
+
+    /* ---------- โหลดข้อมูลทั้งหมด ---------- */
+
+    async function loadAll() {
+      const u = encodeURIComponent(state.username);
+      state.info = await api(`/api/public/portfolio/${u}`);
+      const me = await tryApi("/api/auth/me");
+      state.isOwner = !!me && me.username.toLowerCase() === state.username.toLowerCase();
+      const s = state.info.settings || {};
+      state.isPrivate = (s.portfolio_visibility === "private" || !!state.info.private)
+        && !state.isOwner;
+      if (!state.isPrivate) {
+        [state.items, state.skills, state.exps, state.contacts] = await Promise.all([
+          api(`/api/public/portfolio/${u}/items`),
+          api(`/api/public/portfolio/${u}/skills`),
+          api(`/api/public/portfolio/${u}/experiences`),
+          api(`/api/public/portfolio/${u}/contacts`),
+        ]);
+      }
+      document.body.classList.toggle("is-owner", state.isOwner);
+      document.body.classList.toggle("show-edit", state.isOwner && state.showEdit);
+    }
+
+    /* ---------- แสดงผลแต่ละส่วน ---------- */
+
+    const KIND_BADGE = {
+      work:      { key: "exp_kind_work", color: "#8b5cf6" },
+      education: { key: "exp_kind_edu",  color: "#0ea5e9" },
+    };
+
+    function renderAll() {
+      const s = state.info.settings || {};
+      document.documentElement.classList.toggle("dark", s.theme === "dark");
+      const a = ACCENTS[s.accent] || ACCENTS.indigo;
+      const r = document.documentElement.style;
+      r.setProperty("--accent", a.main);
+      r.setProperty("--accent-hover", a.hover);
+      r.setProperty("--accent-soft", a.soft);
+      r.setProperty("--accent-text", a.text);
+      r.setProperty("--accent-text-dark", a.dark);
+
+      $("#pf-avatar").textContent = s.avatar || "🙂";
+      $("#pf-name").textContent = s.profile_name || state.info.display_name || t("pf_name_fallback");
+      $("#pf-title").textContent = s.profile_title || "";
+      $("#pf-about").textContent = s.portfolio_about || "";
+      document.title = `${t("portfolio_doc_title").split(" — ")[0]} — ${s.profile_name || state.info.display_name || "LifeHub"}`;
+
+      renderContacts();
+      renderSkills();
+      renderExperiences();
+      renderItems();
+      applyI18n();
+    }
+
+    function renderContacts() {
+      const chips = $("#contact-chips");
+      chips.innerHTML = state.contacts.map((c) => `
+        <span class="inline-flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm">
+          ${c.link
+            ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" class="hover:accent-text no-underline">🔗 ${esc(c.label)}</a>`
+            : `<span>📌 ${esc(c.label)}</span>`}
+          <button data-del-contact="${c.id}" class="owner-only opacity-40 hover:opacity-100 hover:text-rose-500 leading-none" title="${esc(t("delete"))}">✕</button>
+        </span>`).join("");
+      wireDeletes(chips);
+
+      const el = $("#contacts");
+      el.innerHTML = state.contacts.length ? state.contacts.map((c) => `
+        <li class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800 flex items-center gap-3">
+          <span class="w-9 h-9 rounded-full accent-bg-soft accent-text flex items-center justify-center shrink-0">📌</span>
+          <div class="flex-1 min-w-0">
+            <div class="font-semibold text-sm truncate">${esc(c.label)}</div>
+            <div class="text-sm opacity-60 truncate">${c.link
+              ? `<a href="${esc(c.link)}" target="_blank" rel="noopener" class="hover:accent-text no-underline">${esc(c.value)}</a>`
+              : esc(c.value)}</div>
+          </div>
+          <button data-edit-contact="${c.id}" class="owner-only opacity-40 hover:opacity-100 hover:text-accent transition text-sm" title="${esc(t("btn_edit"))}">✏️</button>
+          <button data-del-contact="${c.id}" class="owner-only opacity-40 hover:opacity-100 hover:text-rose-500 text-sm" title="${esc(t("delete"))}">🗑</button>
+        </li>`).join("")
+        : `<li class="opacity-50 text-sm p-5 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center sm:col-span-2">${esc(t("pf_empty_contact"))}</li>`;
+      wireDeletes(el);
+      wireEdits(el, "contact");
+    }
+
+    function renderSkills() {
+      const el = $("#skills");
+      el.innerHTML = state.skills.length
+        ? state.skills.map((sk) => `
+            <div class="flex items-center gap-3">
+              <span class="w-28 shrink-0 truncate text-sm font-medium">${esc(sk.name)}</span>
+              <div class="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div class="h-full rounded-full" style="width:${sk.level}%;background:var(--accent)"></div>
+              </div>
+              <span class="w-10 text-right text-sm opacity-60">${sk.level}%</span>
+              <button data-del-skill="${sk.id}" class="owner-only opacity-40 hover:opacity-100 hover:text-rose-500 text-xs leading-none" title="${esc(t("delete"))}">✕</button>
+            </div>`).join("")
+        : `<p class="opacity-50 text-sm">${esc(t("pf_empty_skills"))}</p>`;
+      $$("#skills [data-del-skill]").forEach((btn) =>
+        btn.addEventListener("click", async () => {
+          if (!confirm(t("pf_confirm_del"))) return;
+          try {
+            const remain = state.skills
+              .filter((s) => s.id !== Number(btn.dataset.delSkill))
+              .map((s) => ({ name: s.name, level: s.level }));
+            await api("/api/portfolio/skills", { method: "PUT", body: { skills: remain } });
+            toastOk(t("pf_toast_deleted"));
+            await loadAll(); renderAll();
+          } catch (e) { alert(e.message); }
+        }));
+    }
+
+    function renderExperiences() {
+      const el = $("#experiences");
+      el.innerHTML = state.exps.length ? state.exps.map((x) => {
+        const k = KIND_BADGE[x.kind] || KIND_BADGE.work;
+        const years = [x.start_year, x.end_year].filter(Boolean).join(" – ");
+        return `<li class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
+          <div class="flex items-center gap-3 flex-wrap">
+            <span class="exp-kind-badge" style="background:${k.color}1f;color:${k.color}">${esc(t(k.key))}</span>
+            <b class="flex-1 min-w-[8rem]">${esc(x.title)}</b>
+            ${years ? `<span class="text-sm opacity-50 whitespace-nowrap">${esc(years)}</span>` : ""}
+            <span class="owner-only flex gap-1">
+              <button data-edit-exp="${x.id}" class="opacity-40 hover:opacity-100 hover:text-accent transition text-sm" title="${esc(t("btn_edit"))}">✏️</button>
+              <button data-del-exp="${x.id}" class="opacity-40 hover:opacity-100 hover:text-rose-500 text-sm" title="${esc(t("delete"))}">🗑</button>
+            </span>
+          </div>
+          ${x.place ? `<div class="text-sm opacity-60 mt-1">${esc(x.place)}</div>` : ""}
+          ${x.description ? `<p class="text-sm opacity-70 mt-2 leading-relaxed">${esc(x.description)}</p>` : ""}
+        </li>`;
+      }).join("")
+        : `<li class="opacity-50 text-sm p-5 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center">${esc(t("pf_empty_exp"))}</li>`;
+      wireDeletes(el);
+      wireEdits(el, "exp");
+    }
+
+    function renderItems() {
+      const el = $("#items");
+      el.innerHTML = state.items.length ? state.items.map((it) => `
+        <article class="bg-white dark:bg-slate-900 rounded-2xl p-6 shadow-sm border border-slate-100 dark:border-slate-800 flex flex-col gap-3">
+          ${it.image_url ? `<img src="${esc(it.image_url)}" alt="${esc(it.title)}" class="rounded-xl w-full h-44 object-cover" onerror="this.style.display='none'" />` : ""}
+          <h3 class="font-bold text-lg">${esc(it.title)}</h3>
+          ${it.description ? `<p class="text-sm opacity-70 leading-relaxed flex-1">${esc(it.description)}</p>` : ""}
+          ${it.tags ? `<div class="flex gap-1.5 flex-wrap">${it.tags.split(",").map((tg) =>
+            `<span class="text-xs px-2 py-0.5 rounded-full accent-bg-soft accent-text font-medium">${esc(tg.trim())}</span>`).join("")}</div>` : ""}
+          ${it.link ? `<a href="${esc(it.link)}" target="_blank" rel="noopener" class="text-sm accent-text hover:underline break-all">🔗 ${esc(it.link).replace(/^https?:\/\//, "").slice(0, 44)}</a>` : ""}
+          <div class="owner-only flex gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button data-edit-item="${it.id}" class="flex-1 text-sm py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-accent transition">${esc(t("btn_edit"))}</button>
+            <button data-del-item="${it.id}" class="text-sm py-1.5 px-3 rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300 hover:brightness-95 transition">${esc(t("delete"))}</button>
+          </div>
+        </article>`).join("")
+        : `<p class="opacity-50 text-sm p-6 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center md:col-span-2">${esc(t("pf_empty_items"))}</p>`;
+      wireDeletes(el);
+      wireEdits(el, "item");
+    }
+
+    /* ---------- ลบ / แก้ไข (wire ตาม data-attr) ---------- */
+
+    function wireDeletes(scope) {
+      const handlers = [
+        ["data-del-contact", (id) => api(`/api/portfolio/contacts/${id}`, { method: "DELETE" })],
+        ["data-del-exp", (id) => api(`/api/portfolio/experiences/${id}`, { method: "DELETE" })],
+        ["data-del-item", (id) => api(`/api/portfolio/items/${id}`, { method: "DELETE" })],
+      ];
+      for (const [attr, fn] of handlers) {
+        scope.querySelectorAll(`[${attr}]`).forEach((btn) =>
+          btn.addEventListener("click", async () => {
+            if (!confirm(t("pf_confirm_del"))) return;
+            try {
+              await fn(btn.getAttribute(attr));
+              toastOk(t("pf_toast_deleted"));
+              await loadAll(); renderAll();
+            } catch (e) { alert(e.message); }
+          }));
+      }
+    }
+
+    function wireEdits(scope, kind) {
+      const map = { contact: "data-edit-contact", exp: "data-edit-exp", item: "data-edit-item" };
+      const attr = map[kind];
+      scope.querySelectorAll(`[${attr}]`).forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const list = kind === "contact" ? state.contacts : kind === "exp" ? state.exps : state.items;
+          const item = list.find((x) => x.id === Number(btn.getAttribute(attr)));
+          if (item) openForm(kind, item);
+        }));
+    }
+
+    /* ---------- โมดัลฟอร์ม ---------- */
+
+    const FIELD = (f) => {
+      const label = `<label class="text-sm opacity-70">${esc(t(f.labelKey))}</label>`;
+      const val = f.value ?? "";
+      if (f.type === "textarea")
+        return `<div>${label}<textarea name="${f.key}" rows="3" class="input mt-1">${esc(val)}</textarea></div>`;
+      if (f.type === "select")
+        return `<div>${label}<select name="${f.key}" class="input mt-1">${f.options.map((o) =>
+          `<option value="${o.v}" ${o.v === val ? "selected" : ""}>${esc(t(o.labelKey))}</option>`).join("")}</select></div>`;
+      return `<div>${label}<input type="${f.type || "text"}" name="${f.key}" value="${esc(val)}" class="input mt-1" ${f.required ? "required" : ""} /></div>`;
+    };
+
+    const FORM_DEFS = {
+      about: {
+        titleKey: "pf_about_title",
+        fields: [{ key: "about", labelKey: "pf_about_title", type: "textarea" }],
+        load: () => ({ about: (state.info.settings || {}).portfolio_about || "" }),
+        save: (v) => api("/api/portfolio/about", { method: "PUT", body: { about: v.about } }),
+      },
+      skill: {
+        titleKey: "pf_skills_title",
+        fields: [
+          { key: "name", labelKey: "skill_name", phKey: "skill_name_ph", required: true },
+          { key: "level", labelKey: "skill_level", type: "number", value: 70 },
+        ],
+        save: async (v) => {
+          const current = await api("/api/portfolio/skills");
+          await api("/api/portfolio/skills", { method: "PUT", body: { skills: [
+            ...current.map((s) => ({ name: s.name, level: s.level })),
+            { name: v.name, level: Math.min(100, Math.max(0, Number(v.level) || 50)) },
+          ] } });
+        },
+      },
+      item: {
+        titleKey: "pf_btn_add_item",
+        fields: [
+          { key: "title", labelKey: "item_title_ph", required: true },
+          { key: "description", labelKey: "item_desc_ph", type: "textarea" },
+          { key: "tags", labelKey: "item_tags_ph" },
+          { key: "link", labelKey: "item_link_ph" },
+          { key: "image_url", labelKey: "item_image_ph" },
+        ],
+        save: (v, id) => id
+          ? api(`/api/portfolio/items/${id}`, { method: "PUT", body: v })
+          : api("/api/portfolio/items", { method: "POST", body: v }),
+      },
+      experience: {
+        titleKey: "pf_btn_add_exp",
+        fields: [
+          { key: "kind", labelKey: "exp_kind", type: "select", options: [
+            { v: "work", labelKey: "exp_kind_work" }, { v: "education", labelKey: "exp_kind_edu" }] },
+          { key: "title", labelKey: "exp_position", required: true },
+          { key: "place", labelKey: "exp_place" },
+          { key: "start_year", labelKey: "exp_start_year" },
+          { key: "end_year", labelKey: "exp_end_year" },
+          { key: "description", labelKey: "exp_desc", type: "textarea" },
+        ],
+        save: (v, id) => id
+          ? api(`/api/portfolio/experiences/${id}`, { method: "PUT", body: v })
+          : api("/api/portfolio/experiences", { method: "POST", body: v }),
+      },
+      contact: {
+        titleKey: "pf_btn_add_contact",
+        fields: [
+          { key: "label", labelKey: "contact_label", required: true },
+          { key: "value", labelKey: "contact_value", required: true },
+          { key: "link", labelKey: "contact_link" },
+        ],
+        save: (v, id) => id
+          ? api(`/api/portfolio/contacts/${id}`, { method: "PUT", body: v })
+          : api("/api/portfolio/contacts", { method: "POST", body: v }),
+      },
+    };
+
+    let currentForm = null; // { type, id }
+
+    function openForm(type, data = null) {
+      const def = FORM_DEFS[type];
+      currentForm = { type, id: data?.id ?? null };
+      const values = data ?? (def.load ? def.load() : {});
+      $("#pf-form-title").textContent = t(def.titleKey) + (data ? ` — ${data.title || data.label || data.name || ""}` : "");
+      $("#pf-form-fields").innerHTML = def.fields
+        .map((f) => FIELD({ ...f, value: values[f.key] ?? f.value ?? "" })).join("");
+      $("#modal-overlay").classList.add("open");
+      const first = $("#pf-form-fields input, #pf-form-fields textarea, #pf-form-fields select");
+      if (first) first.focus();
+    }
+    function closeForm() { $("#modal-overlay").classList.remove("open"); }
+
+    function toastOk(msg) {
+      const el = document.createElement("div");
+      el.className = "toast success";
+      el.textContent = msg;
+      document.body.appendChild(el);
+      setTimeout(() => { el.remove(); }, 2500);
+    }
+
+    /* ---------- การแชร์: public / private ---------- */
+
+    function currentVisibility() {
+      return (state.info.settings || {}).portfolio_visibility === "private" ? "private" : "public";
+    }
+
+    function updateVisUI() {
+      const label = $("#vis-label");
+      if (label) label.textContent = t(currentVisibility() === "public" ? "pf_vis_public" : "pf_vis_private");
+      // คำใบ้ใต้แถบเจ้าของเมื่อตั้งเป็นส่วนตัว
+      let hint = document.getElementById("private-hint");
+      if (state.isOwner && currentVisibility() === "private") {
+        if (!hint) {
+          hint = document.createElement("div");
+          hint.id = "private-hint";
+          hint.className = "fixed top-14 left-4 z-40 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300 shadow-sm border border-amber-200 dark:border-amber-500/30";
+          document.body.appendChild(hint);
+        }
+        hint.textContent = t("pf_private_owner_hint");
+        hint.style.display = "block";
+      } else if (hint) {
+        hint.style.display = "none";
+      }
+    }
+
+    function renderPrivateNotice() {
+      document.getElementById("content").innerHTML = `
+        <div class="text-center py-24">
+          <div class="text-6xl mb-4">🔒</div>
+          <h1 class="text-2xl font-bold mb-2">${esc(t("pf_private_notice"))}</h1>
+          <p class="opacity-60">${esc(t("pf_private_sub"))}</p>
+        </div>`;
+      document.title = t("pf_private_notice");
+    }
+
+    /* ---------- เริ่มต้น ---------- */
+
+    (async function init() {
+      setLang(getCookieLang());
+      document.title = t("portfolio_doc_title");
+      $("#edit-toggle").addEventListener("click", () => {
+        state.showEdit = !state.showEdit;
+        document.body.classList.toggle("show-edit", state.isOwner && state.showEdit);
+        $("#edit-toggle [data-i18n]").dataset.i18n =
+          state.showEdit ? "pf_edit_toggle_hide" : "pf_edit_toggle_show";
+        applyI18n();
+      });
+      $("#vis-toggle").addEventListener("click", async () => {
+        const next = currentVisibility() === "public" ? "private" : "public";
+        try {
+          await api("/api/profile", { method: "PUT", body: { portfolio_visibility: next } });
+          state.info.settings = { ...(state.info.settings || {}), portfolio_visibility: next };
+          updateVisUI();
+          toastOk(t("pf_toast_saved"));
+        } catch (e) { alert(e.message); }
+      });
+      $("#copy-link").addEventListener("click", async () => {
+        const link = `${location.origin}/portfolio/${encodeURIComponent(state.username)}`;
+        try {
+          await navigator.clipboard.writeText(link);
+          toastOk(t("pf_link_copied"));
+        } catch {
+          alert(link); // คัดลอกอัตโนมัติไม่ได้ (เบราว์เซอร์ไม่อนุญาต) — แสดงลิงก์ให้คัดลอกเอง
+        }
+      });
+      $("#pf-form-cancel").addEventListener("click", closeForm);
+      $("#modal-overlay").addEventListener("click", (e) => {
+        if (e.target === $("#modal-overlay")) closeForm();
+      });
+      $$("[data-add]").forEach((b) =>
+        b.addEventListener("click", () => openForm(b.dataset.add)));
+      $$("[data-edit='about']").forEach((b) =>
+        b.addEventListener("click", () => openForm("about")));
+      $("#pf-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!currentForm) return;
+        const def = FORM_DEFS[currentForm.type];
+        const values = Object.fromEntries(new FormData(e.target).entries());
+        try {
+          await def.save(values, currentForm.id);
+          toastOk(t("pf_toast_saved"));
+          closeForm();
+          await loadAll(); renderAll(); updateVisUI();
+        } catch (err2) { alert(err2.message); }
+      });
+
+      try {
+        const username = decodeURIComponent(location.pathname.split("/")[2] || "");
+        if (!username) throw new Error("no username");
+        state.username = username;
+        await loadAll();
+        if (state.isPrivate) { renderPrivateNotice(); return; }
+        renderAll();
+        updateVisUI();
+      } catch {
+        setLang(getCookieLang());
+        document.getElementById("content").innerHTML =
+          `<p class="text-center opacity-60 py-20">${esc(t("pf_load_error"))}</p>`;
+      }
+    })();
+  </script>
+</body>
+</html>

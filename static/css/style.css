@@ -1,0 +1,140 @@
+/* LifeHub — ธีมและสไตล์เสริม (ทำงานร่วมกับ Tailwind CSS) */
+
+:root {
+  --accent: #6366f1;
+  --accent-hover: #4f46e5;
+  --accent-soft: rgba(99, 102, 241, 0.12);
+  --accent-text: #4f46e5;
+}
+
+/* ธีมสว่าง/มืด สลับด้วยคลาส dark บน <html> (Tailwind darkMode: 'class') */
+body {
+  font-family: "Noto Sans Thai", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* สไตล์คอมโพเนนต์ที่ใช้ซ้ำ */
+.btn-accent {
+  background: var(--accent);
+  color: #fff;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.btn-accent:hover { background: var(--accent-hover); }
+.btn-accent:active { transform: scale(0.98); }
+
+.accent-text { color: var(--accent-text); }
+.dark .accent-text { color: var(--accent-text-dark, var(--accent-text)); }
+.accent-bg-soft { background: var(--accent-soft); }
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.75rem;
+  font-weight: 500;
+  color: inherit;
+  opacity: 0.72;
+  transition: background 0.15s ease, opacity 0.15s ease;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  width: 100%;
+  text-align: left;
+  font-size: 0.95rem;
+}
+.nav-item:hover { opacity: 1; background: var(--accent-soft); }
+.nav-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  opacity: 1;
+  font-weight: 600;
+}
+
+.input {
+  width: 100%;
+  border-radius: 0.65rem;
+  border: 1px solid rgb(0 0 0 / 0.1);
+  background: transparent;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  color: inherit;
+}
+.input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.dark .input { border-color: rgb(255 255 255 / 0.12); }
+
+.swatch {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  cursor: pointer;
+  border: 3px solid transparent;
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+.swatch:hover { transform: scale(1.12); }
+.swatch.selected { border-color: var(--accent-text); }
+
+.view { display: none; }
+.view.active { display: block; animation: fadein 0.25s ease; }
+
+@keyframes fadein {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* การแจ้งเตือน (toast) */
+#toasts {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 22rem;
+}
+.toast {
+  background: var(--accent);
+  color: #fff;
+  padding: 0.7rem 1rem;
+  border-radius: 0.8rem;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  font-size: 0.88rem;
+  line-height: 1.45;
+  animation: slidein 0.25s ease;
+}
+.toast.info { background: #334155; }
+.toast.success { background: #059669; }
+
+@keyframes slidein {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* แถบเลื่อนบางๆ */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgb(0 0 0 / 0.18); border-radius: 8px; }
+.dark ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / 0.18); }
+
+/* โมดัล */
+#modal-overlay,
+#gtask-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.45);
+  z-index: 50;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+#modal-overlay.open,
+#gtask-overlay.open { display: flex; }
+
+/* เส้นแบ่งในตารางสัปดาห์ */
+.week-col { min-height: 9rem; }

@@ -1,0 +1,24 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ===== Environment / ความลับ =====
+.env
+
+# ===== ฐานข้อมูล & กุญแจ runtime (สร้างอัตโนมัติตอนรัน) =====
+data/
+*.db
+
+# ===== Logs =====
+*.log
+
+# ===== OS / Editor =====
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
