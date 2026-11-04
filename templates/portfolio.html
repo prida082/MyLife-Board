@@ -5,9 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>พอร์ตโฟลิโอ — LifeHub</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎨</text></svg>" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/vendor/fonts/fonts.css" />
+  <script src="/static/vendor/tailwind.js"></script>
   <script>
     tailwind.config = {
       darkMode: "class",
@@ -113,6 +112,7 @@
   </div>
 
   <script src="/static/js/i18n.js"></script>
+  <script src="/static/vendor/sweetalert2.all.min.js"></script>
   <script>
     "use strict";
     const $ = (s) => document.querySelector(s);
@@ -159,11 +159,14 @@
       state.isPrivate = (s.portfolio_visibility === "private" || !!state.info.private)
         && !state.isOwner;
       if (!state.isPrivate) {
+        // โหมดเจ้าของใช้ endpoint ส่วนตัว (มี id — จำเป็นสำหรับปุ่มลบ/แก้ไข)
+        // โหมดสาธารณะใช้ endpoint public (ข้อมูลแสดงผลอย่างเดียว)
+        const base = state.isOwner ? "/api/portfolio" : `/api/public/portfolio/${u}`;
         [state.items, state.skills, state.exps, state.contacts] = await Promise.all([
-          api(`/api/public/portfolio/${u}/items`),
-          api(`/api/public/portfolio/${u}/skills`),
-          api(`/api/public/portfolio/${u}/experiences`),
-          api(`/api/public/portfolio/${u}/contacts`),
+          api(`${base}/items`),
+          api(`${base}/skills`),
+          api(`${base}/experiences`),
+          api(`${base}/contacts`),
         ]);
       }
       document.body.classList.toggle("is-owner", state.isOwner);
@@ -188,7 +191,12 @@
       r.setProperty("--accent-text", a.text);
       r.setProperty("--accent-text-dark", a.dark);
 
-      $("#pf-avatar").textContent = s.avatar || "🙂";
+      // รูปโปรไฟล์ — ถ้าไม่มีรูป fallback เป็น emoji ตามเดิม
+      $("#pf-avatar").innerHTML = s.avatar_image
+        ? `<img src="/api/users/${state.info.owner_id}/avatar" class="w-28 h-28 rounded-full object-cover" alt=""
+             data-emoji="${esc(s.avatar || "🙂")}"
+             onerror="this.outerHTML='<span>'+esc(this.dataset.emoji)+'</span>'">`
+        : (s.avatar || "🙂");
       $("#pf-name").textContent = s.profile_name || state.info.display_name || t("pf_name_fallback");
       $("#pf-title").textContent = s.profile_title || "";
       $("#pf-about").textContent = s.portfolio_about || "";
@@ -245,7 +253,7 @@
         : `<p class="opacity-50 text-sm">${esc(t("pf_empty_skills"))}</p>`;
       $$("#skills [data-del-skill]").forEach((btn) =>
         btn.addEventListener("click", async () => {
-          if (!confirm(t("pf_confirm_del"))) return;
+          if (!(await confirmDialog(t("pf_confirm_del")))) return;
           try {
             const remain = state.skills
               .filter((s) => s.id !== Number(btn.dataset.delSkill))
@@ -253,7 +261,7 @@
             await api("/api/portfolio/skills", { method: "PUT", body: { skills: remain } });
             toastOk(t("pf_toast_deleted"));
             await loadAll(); renderAll();
-          } catch (e) { alert(e.message); }
+          } catch (e) { swalError(e.message); }
         }));
     }
 
@@ -312,12 +320,12 @@
       for (const [attr, fn] of handlers) {
         scope.querySelectorAll(`[${attr}]`).forEach((btn) =>
           btn.addEventListener("click", async () => {
-            if (!confirm(t("pf_confirm_del"))) return;
+            if (!(await confirmDialog(t("pf_confirm_del")))) return;
             try {
               await fn(btn.getAttribute(attr));
               toastOk(t("pf_toast_deleted"));
               await loadAll(); renderAll();
-            } catch (e) { alert(e.message); }
+            } catch (e) { swalError(e.message); }
           }));
       }
     }
@@ -423,6 +431,22 @@
     }
     function closeForm() { $("#modal-overlay").classList.remove("open"); }
 
+    // ยืนยันด้วย SweetAlert2 (แทน confirm() ของเบราว์เซอร์)
+    function confirmDialog(title, { confirmText = t("delete") } = {}) {
+      return Swal.fire({
+        title,
+        icon: "warning",
+        showCancelButton: true,
+        reverseButtons: true,
+        confirmButtonText: confirmText,
+        cancelButtonText: t("cancel"),
+        confirmButtonColor: "#ef4444",
+      }).then((r) => r.isConfirmed);
+    }
+    function swalError(message) {
+      return Swal.fire({ icon: "error", title: t("error_title"), text: message, confirmButtonText: t("ok") });
+    }
+
     function toastOk(msg) {
       const el = document.createElement("div");
       el.className = "toast success";
@@ -485,7 +509,7 @@
           state.info.settings = { ...(state.info.settings || {}), portfolio_visibility: next };
           updateVisUI();
           toastOk(t("pf_toast_saved"));
-        } catch (e) { alert(e.message); }
+        } catch (e) { swalError(e.message); }
       });
       $("#copy-link").addEventListener("click", async () => {
         const link = `${location.origin}/portfolio/${encodeURIComponent(state.username)}`;
@@ -493,7 +517,7 @@
           await navigator.clipboard.writeText(link);
           toastOk(t("pf_link_copied"));
         } catch {
-          alert(link); // คัดลอกอัตโนมัติไม่ได้ (เบราว์เซอร์ไม่อนุญาต) — แสดงลิงก์ให้คัดลอกเอง
+          Swal.fire({ icon: "info", title: t("pf_copy_link"), text: link, confirmButtonText: t("ok") }); // คัดลอกอัตโนมัติไม่ได้ — แสดงลิงก์ให้คัดลอกเอง
         }
       });
       $("#pf-form-cancel").addEventListener("click", closeForm);
@@ -514,7 +538,7 @@
           toastOk(t("pf_toast_saved"));
           closeForm();
           await loadAll(); renderAll(); updateVisUI();
-        } catch (err2) { alert(err2.message); }
+        } catch (err2) { swalError(err2.message); }
       });
 
       try {

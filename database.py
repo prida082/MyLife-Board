@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent / "data" / "lifehub.db"
+UPLOAD_DIR = Path(__file__).parent / "data" / "uploads"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -79,6 +80,30 @@ CREATE TABLE IF NOT EXISTS skills (
     sort_order INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS dashboard_links (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    name       TEXT NOT NULL,
+    url        TEXT NOT NULL,
+    sort_order INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_dlinks ON dashboard_links(user_id, sort_order);
+
+-- layout วิดเจ็ตบนหน้าแดชบอร์ด (เพิ่ม/ลบ/ปรับขนาด/จัดเรียงการ์ดได้ต่อผู้ใช้)
+-- fixed types ผูกซ้ำไม่ได้ / 'custom' = โน้ตที่ผู้ใช้สร้างเอง (ทำได้หลายใบ)
+CREATE TABLE IF NOT EXISTS dashboard_widgets (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    widget_key   TEXT NOT NULL CHECK(widget_key IN ('weather','market','news','upcoming','tasks','links','custom','feed')),
+    size         TEXT NOT NULL DEFAULT 'm' CHECK(size IN ('s','m','l')),
+    sort_order   INTEGER NOT NULL DEFAULT 0,
+    custom_title TEXT NOT NULL DEFAULT '',
+    custom_body  TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dwidgets_ukey
+    ON dashboard_widgets(user_id, widget_key) WHERE widget_key NOT IN ('custom','feed');
+
 CREATE TABLE IF NOT EXISTS portfolio_experiences (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL,
@@ -113,6 +138,15 @@ CREATE TABLE IF NOT EXISTS friendships (
     UNIQUE(requester_id, addressee_id)
 );
 
+-- บัญชีดำ: บล็อกแล้วตัดเพื่อน/คำขอ และห้ามส่งคำขอ/แชท DM หากัน (สองทาง)
+CREATE TABLE IF NOT EXISTS user_blocks (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    blocker_id INTEGER NOT NULL,
+    blocked_id INTEGER NOT NULL,
+    created_at TEXT DEFAULT (datetime('now', 'localtime')),
+    UNIQUE(blocker_id, blocked_id)
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     sender_id  INTEGER NOT NULL,
@@ -122,6 +156,16 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TEXT DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_chat ON chat_messages(kind, ref_id, id);
+
+-- ตำแหน่งอ่านล่าสุดของแต่ละคนต่อหน้าแชท (ใช้ทำ mark ✓✓ อ่านแล้ว + badge ยังไม่อ่าน)
+CREATE TABLE IF NOT EXISTS chat_last_read (
+    user_id      INTEGER NOT NULL,
+    kind         TEXT NOT NULL CHECK(kind IN ('dm','group')),
+    ref_id       INTEGER NOT NULL,
+    last_read_id INTEGER NOT NULL DEFAULT 0,
+    updated_at   TEXT DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (user_id, kind, ref_id)
+);
 
 CREATE TABLE IF NOT EXISTS groups (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,6 +200,22 @@ CREATE TABLE IF NOT EXISTS group_tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_gtasks ON group_tasks(group_id, status);
 
+-- ===== ไฟล์แนบของงาน (งานส่วนตัว / งานกลุ่ม — อ้างถึงตารางใดตารางหนึ่งเท่านั้น) =====
+
+CREATE TABLE IF NOT EXISTS task_attachments (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id       INTEGER REFERENCES tasks(id) ON DELETE CASCADE,          -- งานส่วนตัว
+    group_task_id INTEGER REFERENCES group_tasks(id) ON DELETE CASCADE,    -- งานกลุ่ม
+    user_id       INTEGER NOT NULL,          -- ผู้อัปโหลด
+    stored_name   TEXT NOT NULL UNIQUE,      -- ชื่อไฟล์บนดิสก์ (สุ่ม กัน path traversal)
+    original_name TEXT NOT NULL,             -- ชื่อไฟล์ตอนอัปโหลด
+    mime_type     TEXT DEFAULT '',
+    size          INTEGER DEFAULT 0,
+    created_at    TEXT DEFAULT (datetime('now', 'localtime')),
+    CHECK ((task_id IS NULL) <> (group_task_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_attach_task ON task_attachments(task_id, group_task_id);
+
 CREATE INDEX IF NOT EXISTS idx_tx_user     ON transactions(user_id, date);
 CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, date);
 CREATE INDEX IF NOT EXISTS idx_tasks_user  ON tasks(user_id, done);
@@ -179,7 +239,14 @@ DEFAULT_SETTINGS = {
 EXPENSE_CATEGORIES = ["อาหาร", "เดินทาง", "ของใช้", "บันเทิง", "การศึกษา", "ค่าบิล", "อื่นๆ"]
 INCOME_CATEGORIES = ["เงินเดือน", "ของขวัญ", "งานเสริม", "อื่นๆ"]
 
-DATA_TABLES = ["transactions", "events", "tasks", "portfolio_items", "skills", "settings"]
+DATA_TABLES = ["transactions", "events", "tasks", "portfolio_items", "skills",
+               "dashboard_links", "dashboard_widgets", "settings"]
+
+# layout วิดเจ็ตเริ่มต้นของหน้าแดชบอร์ด (key, ขนาด s/m/l, ลำดับ)
+DEFAULT_DASH_WIDGETS = [
+    ("weather", "m", 0), ("market", "s", 1), ("news", "m", 2),
+    ("upcoming", "s", 3), ("tasks", "s", 4), ("links", "l", 5),
+]
 
 
 def get_db() -> sqlite3.Connection:
@@ -278,6 +345,24 @@ def seed_user_data(db: sqlite3.Connection, uid: int, display_name: str = "") -> 
     db.executemany(
         "INSERT INTO skills (user_id, name, level, sort_order) VALUES (?,?,?,?)",
         [(uid, *row) for row in skills],
+    )
+
+    # ลิงก์เริ่มต้นบนแดชบอร์ด (ผู้ใช้เพิ่ม/ลบเองได้จากหน้า dashboard)
+    links = [
+        ("Google News", "https://news.google.com", 0),
+        ("YouTube", "https://www.youtube.com", 1),
+        ("Gmail", "https://mail.google.com", 2),
+    ]
+    db.executemany(
+        "INSERT INTO dashboard_links (user_id, name, url, sort_order) VALUES (?,?,?,?)",
+        [(uid, *row) for row in links],
+    )
+
+    # layout วิดเจ็ตเริ่มต้น
+    db.executemany(
+        "INSERT OR IGNORE INTO dashboard_widgets (user_id, widget_key, size, sort_order)"
+        " VALUES (?,?,?,?)",
+        [(uid, *row) for row in DEFAULT_DASH_WIDGETS],
     )
 
     experiences = [
@@ -388,9 +473,98 @@ def _migrate_add_email(db: sqlite3.Connection) -> None:
         print("  ⚠ เพิ่มคอลัมน์ email ให้ตาราง users (บัญชีเดิมยังล็อกอินด้วยชื่อผู้ใช้ได้ตามปกติ)")
 
 
+def _migrate_group_tasks_updated_by(db: sqlite3.Connection) -> None:
+    """ฐานข้อมูลเดิมที่ยังไม่มีคอลัมน์ updated_by ใน group_tasks (ใช้เก็บผู้แก้ไขล่าสุด)"""
+    if not _table_exists(db, "group_tasks"):
+        return
+    cols = {r[1] for r in db.execute("PRAGMA table_info(group_tasks)").fetchall()}
+    if "updated_by" not in cols:
+        db.execute("ALTER TABLE group_tasks ADD COLUMN updated_by INTEGER")
+        print("  ⚠ เพิ่มคอลัมน์ updated_by ให้ตาราง group_tasks (ใช้แสดงชื่อผู้แก้ไขล่าสุด)")
+
+
+def _migrate_dashboard_widgets(db: sqlite3.Connection) -> None:
+    """ผู้ใช้เดิมที่ยังไม่มี layout วิดเจ็ต → ใส่ค่าเริ่มต้นให้ครบทั้ง 6 (เหมือนหน้าเดิม)"""
+    if not _table_exists(db, "dashboard_widgets"):
+        return
+    users = [r[0] for r in db.execute("SELECT id FROM users").fetchall()]
+    for uid in users:
+        has = db.execute(
+            "SELECT 1 FROM dashboard_widgets WHERE user_id=? LIMIT 1", (uid,)).fetchone()
+        if not has:
+            db.executemany(
+                "INSERT OR IGNORE INTO dashboard_widgets (user_id, widget_key, size, sort_order)"
+                " VALUES (?,?,?,?)",
+                [(uid, *row) for row in DEFAULT_DASH_WIDGETS])
+
+
+def _migrate_dashboard_widgets_feed(db: sqlite3.Connection) -> None:
+    """ตารางเดิม CHECK ยังไม่มี 'feed' → rebuild (เพิ่มวิดเจ็ตฟีดข่าว/สื่อ)"""
+    if not _table_exists(db, "dashboard_widgets"):
+        return
+    create_sql = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='dashboard_widgets'"
+    ).fetchone()[0]
+    if "'feed'" in create_sql:
+        return
+    db.execute("""
+        CREATE TABLE dashboard_widgets_new (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id      INTEGER NOT NULL,
+            widget_key   TEXT NOT NULL CHECK(widget_key IN ('weather','market','news','upcoming','tasks','links','custom','feed')),
+            size         TEXT NOT NULL DEFAULT 'm' CHECK(size IN ('s','m','l')),
+            sort_order   INTEGER NOT NULL DEFAULT 0,
+            custom_title TEXT NOT NULL DEFAULT '',
+            custom_body  TEXT NOT NULL DEFAULT ''
+        )""")
+    db.execute("""
+        INSERT INTO dashboard_widgets_new (id, user_id, widget_key, size, sort_order,
+            custom_title, custom_body)
+        SELECT id, user_id, widget_key, size, sort_order, custom_title, custom_body
+        FROM dashboard_widgets""")
+    db.execute("DROP TABLE dashboard_widgets")
+    db.execute("ALTER TABLE dashboard_widgets_new RENAME TO dashboard_widgets")
+    db.execute("CREATE UNIQUE INDEX idx_dwidgets_ukey"
+               " ON dashboard_widgets(user_id, widget_key) WHERE widget_key NOT IN ('custom','feed')")
+    print("  ⚠ อัปเกรดตาราง dashboard_widgets — รองรับวิดเจ็ตฟีดข่าว/สื่อ")
+
+
+def _migrate_dashboard_widgets_custom(db: sqlite3.Connection) -> None:
+    """ตารางเดิมยังไม่มีคอลัมน์ custom_title → rebuild ตามนิยามใหม่
+    (SQLite แก้ CHECK/UNIQUE ไม่ได้ ต้องสร้างตารางใหม่ คัดลอกข้อมูล แล้วเปลี่ยนชื่อ)"""
+    if not _table_exists(db, "dashboard_widgets"):
+        return
+    cols = {r[1] for r in db.execute("PRAGMA table_info(dashboard_widgets)").fetchall()}
+    if "custom_title" in cols:
+        return  # อัปเกรดแล้ว
+    db.execute("""
+        CREATE TABLE dashboard_widgets_new (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id      INTEGER NOT NULL,
+            widget_key   TEXT NOT NULL CHECK(widget_key IN ('weather','market','news','upcoming','tasks','links','custom')),
+            size         TEXT NOT NULL DEFAULT 'm' CHECK(size IN ('s','m','l')),
+            sort_order   INTEGER NOT NULL DEFAULT 0,
+            custom_title TEXT NOT NULL DEFAULT '',
+            custom_body  TEXT NOT NULL DEFAULT ''
+        )""")
+    db.execute("""
+        INSERT INTO dashboard_widgets_new (id, user_id, widget_key, size, sort_order)
+        SELECT id, user_id, widget_key, size, sort_order FROM dashboard_widgets""")
+    db.execute("DROP TABLE dashboard_widgets")
+    db.execute("ALTER TABLE dashboard_widgets_new RENAME TO dashboard_widgets")
+    db.execute("CREATE UNIQUE INDEX idx_dwidgets_ukey"
+               " ON dashboard_widgets(user_id, widget_key) WHERE widget_key != 'custom'")
+    print("  ⚠ อัปเกรดตาราง dashboard_widgets — รองรับวิดเจ็ตโน้ตที่ผู้ใช้สร้างเอง (ข้อมูลเดิมครบ)")
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     with get_db() as db:
         _reset_old_schema(db)
         _migrate_add_email(db)
+        _migrate_group_tasks_updated_by(db)
         db.executescript(SCHEMA)
+        _migrate_dashboard_widgets(db)
+        _migrate_dashboard_widgets_custom(db)
+        _migrate_dashboard_widgets_feed(db)

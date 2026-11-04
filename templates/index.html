@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LifeHub — แดชบอร์ดส่วนตัว</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="/static/vendor/fonts/fonts.css" />
+  <script src="/static/vendor/tailwind.js"></script>
+  <script src="/static/vendor/chart.umd.min.js"></script>
+  <script src="/static/vendor/sweetalert2.all.min.js"></script>
   <script>
     tailwind.config = {
       darkMode: "class",
@@ -50,22 +50,15 @@
         <button class="nav-item" data-view="todo"><span>✅</span> <span data-i18n="nav_todo">สิ่งที่ต้องทำ</span></button>
         <button class="nav-item" data-view="portfolio"><span>🎨</span> <span data-i18n="nav_portfolio">พอร์ตโฟลิโอ</span></button>
         <button class="nav-item" data-view="community"><span>👥</span> <span data-i18n="nav_community">ชุมชน</span></button>
-        <button class="nav-item" data-view="profile"><span>👤</span> <span data-i18n="nav_profile">โปรไฟล์</span></button>
       </nav>
 
       <div class="mt-auto flex flex-col gap-2">
-        <div id="sidebar-user" class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-sm">
+        <button id="sidebar-user" data-i18n-title="nav_settings" title="ตั้งค่า"
+          class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-sm cursor-pointer hover:border-accent border border-transparent transition">
           <span id="sidebar-avatar" class="text-lg">🙂</span>
           <span id="sidebar-username" class="flex-1 truncate font-medium">…</span>
-        </div>
-        <button id="notif-toggle" class="nav-item" data-i18n-title="notif_off" title="เปิด/ปิดการแจ้งเตือน">
-          <span id="notif-icon">🔔</span> <span id="notif-label">เปิดแจ้งเตือน</span>
+          <span class="opacity-60">⚙️</span>
         </button>
-        <button id="lang-toggle" class="nav-item" title="ภาษา / Language">
-          <span>🌐</span> <span id="lang-label">EN</span>
-        </button>
-        <a href="/portfolio" target="_blank" data-portfolio-link class="nav-item"><span>🚀</span> <span data-i18n="link_portfolio">หน้าพอร์ตโฟลิโอ</span></a>
-        <button id="logout-btn" class="nav-item"><span>🚪</span> <span data-i18n="logout">ออกจากระบบ</span></button>
       </div>
     </aside>
     <div id="sidebar-backdrop" class="fixed inset-0 bg-black/40 z-30 hidden md:hidden"></div>
@@ -107,77 +100,64 @@
           </div>
         </div>
 
-        <!-- สภาพอากาศ + อัตราแลกเปลี่ยน -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
-          <div id="weather-card" class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 lg:col-span-2">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="font-semibold" data-i18n="weather_title">🌤️ สภาพอากาศ</h2>
-              <span id="weather-source" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 opacity-70"></span>
-            </div>
-            <div class="flex items-center gap-6 flex-wrap">
-              <div id="weather-emoji" class="text-6xl">⛅</div>
-              <div>
-                <div class="text-4xl font-bold"><span id="weather-temp">--</span>°C</div>
-                <div id="weather-desc" class="opacity-70">…</div>
-                <div id="weather-city" class="text-sm opacity-50"></div>
+        <!-- วิดเจ็ตของฉัน (เพิ่ม/ลบ/ปรับขนาดการ์ดได้) -->
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold opacity-60" data-i18n="widgets_title">🧩 วิดเจ็ตของฉัน</h2>
+          <button id="widgets-edit" class="text-xs px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 hover:border-accent transition" data-i18n="widget_manage">✏️ จัดการวิดเจ็ต</button>
+        </div>
+        <div id="widgets-add" class="hidden bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800 mb-4">
+          <div class="text-xs opacity-50 mb-1.5" data-i18n="widget_add_title">เพิ่มวิดเจ็ต — กดเพื่อเพิ่มทันที</div>
+          <div id="widget-add-chips" class="flex flex-wrap gap-1.5"></div>
+          <div class="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" id="widget-new-btn" class="text-xs px-3 py-1.5 rounded-full border border-dashed border-slate-300 dark:border-slate-600 hover:border-accent transition" data-i18n="widget_new">＋ สร้างวิดเจ็ตใหม่...</button>
+            <form id="widget-new-form" class="hidden mt-2 space-y-2">
+              <input type="text" id="widget-new-title" class="input text-sm" data-i18n-ph="widget_new_title_ph" placeholder="ชื่อวิดเจ็ต (เช่น งานเด่นวันนี้)" maxlength="60" />
+              <div class="flex gap-4 text-sm items-center">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="widget-kind" value="custom" checked style="accent-color: var(--accent)" /> 📝 <span data-i18n="widget_kind_note">โน้ตข้อความ</span></label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="radio" name="widget-kind" value="feed" style="accent-color: var(--accent)" /> 📰 <span data-i18n="widget_kind_feed">ฟีดข่าว/สื่อ (YouTube/RSS)</span></label>
               </div>
-              <div class="text-sm space-y-1 opacity-80 ml-auto">
-                <div>🌡️ <span data-i18n="weather_feels">รู้สึกเหมือน</span> <b id="weather-feels">--</b>°C</div>
-                <div>💧 <span data-i18n="weather_humidity">ความชื้น</span> <b id="weather-humidity">--</b>%</div>
-                <div>💨 <span data-i18n="weather_wind">ลม</span> <b id="weather-wind">--</b> <span data-i18n="weather_wind_unit">กม./ชม.</span></div>
-                <div>🌧️ <span data-i18n="weather_rain">โอกาสฝน</span> <b id="weather-rain">--</b>%</div>
+              <div id="widget-new-body-wrap">
+                <textarea id="widget-new-body" rows="3" class="input text-sm" data-i18n-ph="widget_new_body_ph" placeholder="พิมพ์เนื้อหา..."></textarea>
               </div>
-            </div>
-          </div>
-          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="font-semibold" data-i18n="market_title">💹 อัตราแลกเปลี่ยน</h2>
-              <span id="market-source" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 opacity-70"></span>
-            </div>
-            <ul id="market-list" class="space-y-2 text-sm">…</ul>
+              <div id="widget-new-url-wrap" class="hidden">
+                <input type="text" id="widget-new-url" class="input text-sm" data-i18n-ph="widget_feed_url_ph" placeholder="ลิงก์ช่อง YouTube หรือ URL RSS" maxlength="500" />
+                <p class="text-xs opacity-50 mt-1" data-i18n="widget_feed_note">เช่น ลิงก์ช่อง YouTube ที่ติดตาม หรือ RSS ข่าว/บล็อก — การ์ดจะแสดงรายการล่าสุดเอง</p>
+              </div>
+              <div class="flex gap-2">
+                <button type="submit" class="btn-accent px-4 py-2 rounded-xl font-semibold text-sm" data-i18n="widget_new_create">สร้าง</button>
+                <button type="button" id="widget-new-cancel" class="px-4 py-2 rounded-xl text-sm border border-slate-200 dark:border-slate-700" data-i18n="cancel">ยกเลิก</button>
+              </div>
+            </form>
           </div>
         </div>
-
-        <!-- ข่าว + กิจกรรม/งาน -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 lg:col-span-2">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="font-semibold" data-i18n="news_title">📰 ข่าวล่าสุด</h2>
-              <span id="news-source" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 opacity-70"></span>
-            </div>
-            <ul id="news-list" class="space-y-3 text-sm">…</ul>
-          </div>
-          <div class="space-y-4">
-            <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
-              <h2 class="font-semibold mb-3" data-i18n="upcoming_title">⏰ กิจกรรมที่กำลังจะมาถึง</h2>
-              <ul id="dash-upcoming" class="space-y-2 text-sm">…</ul>
-            </div>
-            <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
-              <h2 class="font-semibold mb-3" data-i18n="dash_tasks_title">✅ งานที่ต้องทำ</h2>
-              <ul id="dash-tasks" class="space-y-2 text-sm">…</ul>
-            </div>
-          </div>
-        </div>
+        <div id="dash-widgets" class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6"></div>
       </section>
 
       <!-- ============ การเงิน ============ -->
       <section id="view-finance" class="view">
         <div class="flex items-center justify-between flex-wrap gap-3 mb-6">
           <h1 class="text-2xl font-bold" data-i18n="fin_title">💰 บันทึกรายรับ-รายจ่าย</h1>
-          <input type="month" id="fin-month" class="input max-w-[11rem]" />
+          <div class="flex items-center gap-2 flex-wrap">
+            <input type="month" id="fin-month" class="input max-w-[11rem]" />
+            <input type="number" id="fin-year" class="input max-w-[7rem] hidden" min="2000" max="2100" />
+            <div id="fin-mode" class="flex gap-2">
+              <button data-mode="month" class="px-4 py-1.5 rounded-full border-2 border-accent accent-text font-semibold bg-white dark:bg-slate-900 text-sm"><span data-i18n="fin_view_month">เดือน</span></button>
+              <button data-mode="year" class="px-4 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70 text-sm"><span data-i18n="fin_view_year">ปี</span></button>
+            </div>
+          </div>
         </div>
 
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800">
-            <div class="text-sm opacity-60" data-i18n="fin_income">รายรับเดือนนี้</div>
+            <div class="text-sm opacity-60" id="fin-income-label" data-i18n="fin_income">รายรับเดือนนี้</div>
             <div id="fin-income" class="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">—</div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800">
-            <div class="text-sm opacity-60" data-i18n="fin_expense">รายจ่ายเดือนนี้</div>
+            <div class="text-sm opacity-60" id="fin-expense-label" data-i18n="fin_expense">รายจ่ายเดือนนี้</div>
             <div id="fin-expense" class="text-xl font-bold text-rose-600 dark:text-rose-400 mt-1">—</div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800">
-            <div class="text-sm opacity-60" data-i18n="fin_saved">เงินออมเดือนนี้</div>
+            <div class="text-sm opacity-60" id="fin-saved-label" data-i18n="fin_saved">เงินออมเดือนนี้</div>
             <div id="fin-balance" class="text-xl font-bold mt-1">—</div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800">
@@ -222,7 +202,7 @@
             <div class="relative h-64"><canvas id="chart-donut"></canvas></div>
           </div>
           <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
-            <h2 class="font-semibold mb-3" data-i18n="chart_month_title">📈 รายรับ-รายจ่าย 6 เดือน</h2>
+            <h2 class="font-semibold mb-3" id="chart-month-title" data-i18n="chart_month_title">📈 รายรับ-รายจ่าย 6 เดือน</h2>
             <div class="relative h-64"><canvas id="chart-monthly"></canvas></div>
           </div>
         </div>
@@ -253,14 +233,20 @@
           <button id="btn-add-event" class="btn-accent px-4 py-2 rounded-xl text-sm font-semibold" data-i18n="btn_add_event">+ เพิ่มกิจกรรม</button>
         </div>
 
-        <div class="flex items-center gap-2 mb-4">
+        <div class="flex items-center gap-2 mb-4 flex-wrap">
           <button id="week-prev" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm">‹</button>
           <button id="week-today" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm" data-i18n="week_this">สัปดาห์นี้</button>
           <button id="week-next" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm">›</button>
           <span id="week-label" class="ml-2 text-sm font-semibold opacity-70"></span>
+          <input type="month" id="month-pick" class="input text-sm w-auto py-1.5 ml-2 hidden" />
+          <div class="flex gap-2 ml-auto" id="sched-mode">
+            <button data-mode="week" class="px-4 py-1.5 rounded-full border-2 border-accent accent-text font-semibold bg-white dark:bg-slate-900 text-sm"><span data-i18n="sched_view_week">สัปดาห์</span></button>
+            <button data-mode="month" class="px-4 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70 text-sm"><span data-i18n="sched_view_month">เดือน</span></button>
+          </div>
         </div>
 
         <div id="week-grid" class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3 mb-6"></div>
+        <div id="month-grid" class="hidden mb-6"></div>
 
         <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
           <h2 class="font-semibold mb-3" data-i18n="upcoming_title">⏰ กิจกรรมที่กำลังจะมาถึง</h2>
@@ -273,8 +259,9 @@
         <h1 class="text-2xl font-bold mb-6" data-i18n="todo_title">✅ รายการสิ่งที่ต้องทำ</h1>
 
         <form id="task-form" class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 mb-4 flex flex-wrap gap-3 items-end">
+          <input type="hidden" id="task-id" value="" />
           <div class="flex-1 min-w-[12rem]">
-            <label class="text-sm opacity-70" data-i18n="task_new">งานใหม่</label>
+            <label class="text-sm opacity-70" id="task-form-label" data-i18n="task_new">งานใหม่</label>
             <input type="text" id="task-title" class="input" data-i18n-ph="task_new_ph" placeholder="ต้องทำอะไร?" required />
           </div>
           <div>
@@ -289,7 +276,20 @@
             <label class="text-sm opacity-70" data-i18n="due_date">ครบกำหนด</label>
             <input type="date" id="task-due" class="input" />
           </div>
-          <button type="submit" class="btn-accent px-5 py-2.5 rounded-xl font-semibold text-sm" data-i18n="btn_add_task">เพิ่มงาน</button>
+          <button type="submit" id="task-submit" class="btn-accent px-5 py-2.5 rounded-xl font-semibold text-sm" data-i18n="btn_add_task">เพิ่มงาน</button>
+          <button type="button" id="task-cancel" class="px-4 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700 hidden" data-i18n="btn_cancel_edit">ยกเลิกการแก้ไข</button>
+          <div id="task-attach-row" class="w-full hidden">
+            <label class="text-sm opacity-70" data-i18n="attach_section">ไฟล์แนบ</label>
+            <div class="flex items-center gap-2 flex-wrap mt-1">
+              <input type="file" id="task-files" class="sr-only" multiple
+                     accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.csv,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip" />
+              <label for="task-files"
+                class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-accent transition cursor-pointer select-none">
+                📎 <span data-i18n="attach_pick">เลือกไฟล์ (รูป/เอกสาร)</span>
+              </label>
+            </div>
+            <ul id="task-attachments" class="mt-2 space-y-1.5"></ul>
+          </div>
         </form>
 
         <div class="flex gap-2 mb-4 text-sm" id="task-filters">
@@ -364,8 +364,8 @@
         <div id="ctab-friends">
           <form id="friend-form" class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 mb-4 flex gap-3 items-end flex-wrap">
             <div class="flex-1 min-w-[12rem]">
-              <label class="text-sm opacity-70" data-i18n="add_friend">เพิ่มเพื่อน (ชื่อผู้ใช้)</label>
-              <input type="text" id="friend-username" class="input" placeholder="username" required />
+              <label class="text-sm opacity-70" data-i18n="add_friend">เพิ่มเพื่อน (ชื่อผู้ใช้หรืออีเมล)</label>
+              <input type="text" id="friend-username" class="input" data-i18n-ph="friend_input_ph" placeholder="ชื่อผู้ใช้หรืออีเมล" required />
             </div>
             <button type="submit" class="btn-accent px-5 py-2.5 rounded-xl font-semibold text-sm" data-i18n="btn_add_friend">ส่งคำขอ</button>
           </form>
@@ -442,22 +442,35 @@
       </section>
 
       <!-- ============ โปรไฟล์ ============ -->
-      <section id="view-profile" class="view">
-        <h1 class="text-2xl font-bold mb-6" data-i18n="prof_title">👤 โปรไฟล์ส่วนตัว</h1>
+      <section id="view-settings" class="view">
+        <h1 class="text-2xl font-bold mb-6" data-i18n="settings_title">⚙️ ตั้งค่า</h1>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="flex gap-2 mb-4 text-sm flex-wrap" id="settings-tabs">
+          <button data-stab="profile" class="px-4 py-1.5 rounded-full border-2 border-accent accent-text font-semibold bg-white dark:bg-slate-900">👤 <span data-i18n="settings_tab_profile">โปรไฟล์</span></button>
+          <button data-stab="appearance" class="px-4 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70">🎨 <span data-i18n="settings_tab_appearance">หน้าตา & ภาษา</span></button>
+          <button data-stab="notif" class="px-4 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70">🔔 <span data-i18n="settings_tab_notif">การแจ้งเตือน</span></button>
+          <button data-stab="account" class="px-4 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70">🔑 <span data-i18n="settings_tab_account">บัญชี</span></button>
+          <button data-stab="blocklist" class="px-4 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70">🚫 <span data-i18n="settings_tab_blocklist">บัญชีดำ</span></button>
+        </div>
+
+        <!-- แท็บ: โปรไฟล์ -->
+        <div id="stab-profile" class="max-w-2xl">
           <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 space-y-3">
-            <h2 class="font-semibold" data-i18n="acc_title">🔑 บัญชีผู้ใช้</h2>
-            <div class="text-sm flex justify-between items-center gap-3">
-              <span class="opacity-60" data-i18n="acc_username">ชื่อผู้ใช้</span>
-              <b id="acc-username" class="truncate">—</b>
-            </div>
-            <div class="text-sm flex justify-between items-center gap-3">
-              <span class="opacity-60" data-i18n="acc_email">อีเมล (ใช้ล็อกอินได้)</span>
-              <b id="acc-email" class="truncate">—</b>
-            </div>
-            <hr class="border-slate-100 dark:border-slate-800" />
             <h2 class="font-semibold" data-i18n="pf_info_title">ข้อมูลส่วนตัว</h2>
+            <div class="flex gap-4 items-center flex-wrap pb-3 mb-1 border-b border-slate-100 dark:border-slate-800">
+              <div id="pf-avatar-preview" class="shrink-0"></div>
+              <div class="flex-1 min-w-[12rem]">
+                <label class="text-sm opacity-70" data-i18n="pf_photo">รูปโปรไฟล์</label>
+                <div class="flex items-center gap-2 flex-wrap mt-1">
+                  <input type="file" id="pf-photo-input" class="sr-only" accept=".png,.jpg,.jpeg,.gif,.webp" />
+                  <label for="pf-photo-input" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-accent transition cursor-pointer select-none">
+                    📷 <span data-i18n="pf_photo_upload">อัปโหลดรูป</span>
+                  </label>
+                  <button type="button" id="pf-photo-remove" class="px-4 py-2 rounded-xl text-sm border border-slate-200 dark:border-slate-700 hover:text-rose-500 transition hidden" data-i18n="pf_photo_remove">ลบรูป</button>
+                  <span id="pf-photo-hint" class="text-xs opacity-50 hidden" data-i18n="pf_photo_hint">มีรูปโปรไฟล์ — emoji จะแสดงเมื่อไม่มีรูป</span>
+                </div>
+              </div>
+            </div>
             <div class="flex gap-3 items-end">
               <div class="w-20 text-center">
                 <label class="text-sm opacity-70" data-i18n="pf_avatar">อีโมจิ</label>
@@ -495,17 +508,21 @@
               <label class="text-sm opacity-70" data-i18n="pf_interests">ความสนใจ (สำหรับข่าว — คั่นด้วยจุลภาค)</label>
               <input type="text" id="pf-interests" class="input" data-i18n-ph="pf_interests_ph" placeholder="เทคโนโลยี, การเงิน, กีฬา" />
             </div>
+            <button id="profile-save" class="btn-accent w-full py-3 rounded-xl font-semibold" data-i18n="pf_save">💾 บันทึกโปรไฟล์</button>
           </div>
+        </div>
 
-          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 space-y-5">
-            <div>
+        <!-- แท็บ: หน้าตา & ภาษา -->
+        <div id="stab-appearance" class="hidden max-w-2xl space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
               <h2 class="font-semibold mb-2" data-i18n="theme_title">🌗 ธีม</h2>
               <div class="grid grid-cols-2 gap-2">
                 <button data-theme-pick="light" class="py-3 rounded-xl border-2 font-semibold text-sm"><span data-i18n="theme_light">☀️ สว่าง</span></button>
                 <button data-theme-pick="dark" class="py-3 rounded-xl border-2 font-semibold text-sm"><span data-i18n="theme_dark">🌙 มืด</span></button>
               </div>
             </div>
-            <div>
+            <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
               <h2 class="font-semibold mb-2" data-i18n="accent_title">🎨 สีหลัก</h2>
               <div class="flex gap-3 flex-wrap" id="accent-swatches">
                 <button class="swatch" data-accent="indigo" style="background:#6366f1" title="Indigo"></button>
@@ -516,7 +533,61 @@
                 <button class="swatch" data-accent="violet" style="background:#8b5cf6" title="Violet"></button>
               </div>
             </div>
-            <button id="profile-save" class="btn-accent w-full py-3 rounded-xl font-semibold" data-i18n="pf_save">💾 บันทึกโปรไฟล์</button>
+          </div>
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
+            <h2 class="font-semibold mb-2" data-i18n="lang_title">🌐 ภาษา</h2>
+            <div class="grid grid-cols-2 gap-2">
+              <button data-lang-pick="th" class="py-3 rounded-xl border-2 font-semibold text-sm"><span data-i18n="lang_name_th">ไทย</span></button>
+              <button data-lang-pick="en" class="py-3 rounded-xl border-2 font-semibold text-sm"><span data-i18n="lang_name_en">English</span></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- แท็บ: การแจ้งเตือน -->
+        <div id="stab-notif" class="hidden max-w-2xl">
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 space-y-3">
+            <h2 class="font-semibold" data-i18n="notif_title">🔔 การแจ้งเตือน</h2>
+            <p class="text-sm opacity-60" data-i18n="notif_desc">รับการแจ้งเตือนกิจกรรมที่ใกล้ถึงเวลา และงานที่ครบกำหนดวันนี้</p>
+            <button id="notif-toggle" class="w-full py-3 rounded-xl border-2 font-semibold text-sm border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-accent transition">
+              <span id="notif-icon">🔔</span> <span id="notif-label">เปิดแจ้งเตือน</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- แท็บ: บัญชี -->
+        <div id="stab-account" class="hidden max-w-2xl grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 space-y-3">
+            <h2 class="font-semibold" data-i18n="acc_title">🔑 บัญชีผู้ใช้</h2>
+            <div class="text-sm flex justify-between items-center gap-3">
+              <span class="opacity-60" data-i18n="acc_username">ชื่อผู้ใช้</span>
+              <b id="acc-username" class="truncate">—</b>
+            </div>
+            <div class="text-sm flex justify-between items-center gap-3">
+              <span class="opacity-60" data-i18n="acc_email">อีเมล (ใช้ล็อกอินได้)</span>
+              <b id="acc-email" class="truncate">—</b>
+            </div>
+          </div>
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 space-y-3 flex flex-col justify-center">
+            <a href="/portfolio" target="_blank" data-portfolio-link
+               class="btn-accent block text-center py-3 rounded-xl font-semibold text-sm no-underline" data-i18n="btn_open_pf">🚀 เปิดหน้าพอร์ตโฟลิโอ</a>
+            <button id="logout-btn"
+               class="w-full py-3 rounded-xl font-semibold text-sm bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300 hover:brightness-95 transition" data-i18n="logout">ออกจากระบบ</button>
+          </div>
+        </div>
+
+        <!-- แท็บ: บัญชีดำ -->
+        <div id="stab-blocklist" class="hidden max-w-2xl space-y-4">
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
+            <label class="text-sm opacity-70" data-i18n="blocklist_add_label">เพิ่มเข้าบัญชีดำ</label>
+            <form id="blocklist-form" class="flex flex-wrap gap-2 items-center mt-1">
+              <input type="text" id="blocklist-identifier" class="input flex-1 min-w-[12rem] text-sm" data-i18n-ph="friend_input_ph" placeholder="ชื่อผู้ใช้หรืออีเมล" required />
+              <button type="submit" class="btn-accent px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap" data-i18n="btn_block">🚫 บัญชีดำ</button>
+            </form>
+            <p class="text-xs opacity-50 mt-2" data-i18n="blocklist_hint">บัญชีดำแล้วจะเลิกเป็นเพื่อน และอีกฝ่ายส่งคำขอ/แชท DM หาคุณไม่ได้</p>
+          </div>
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800">
+            <h2 class="font-semibold mb-2" data-i18n="blacklist_title">🚫 บัญชีดำ</h2>
+            <ul id="blocklist-list" class="space-y-1"></ul>
           </div>
         </div>
       </section>
@@ -581,11 +652,12 @@
     </form>
   </div>
 
-  <!-- ===== โมดัลเพิ่มงานกลุ่ม ===== -->
+  <!-- ===== โมดัลเพิ่ม/แก้ไขงานกลุ่ม ===== -->
   <div id="gtask-overlay">
     <form id="gtask-form"
       class="bg-white dark:bg-slate-900 rounded-2xl p-6 w-full max-w-md space-y-3 shadow-2xl border border-slate-100 dark:border-slate-800">
-      <h2 class="text-lg font-bold" data-i18n="btn_add_gtask">+ เพิ่มงาน</h2>
+      <h2 id="gtask-modal-title" class="text-lg font-bold" data-i18n="btn_add_gtask">+ เพิ่มงาน</h2>
+      <input type="hidden" id="gt-id" value="" />
       <div>
         <label class="text-sm opacity-70" data-i18n="gtask_title_f">ชื่องาน *</label>
         <input type="text" id="gt-title" class="input" required />
@@ -604,8 +676,21 @@
           <input type="date" id="gt-due" class="input" />
         </div>
       </div>
+      <div>
+        <label class="text-sm opacity-70" data-i18n="attach_section">ไฟล์แนบ</label>
+        <div class="flex items-center gap-2 flex-wrap mt-1">
+          <input type="file" id="gt-files" class="sr-only" multiple
+                 accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.csv,.md,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip" />
+          <label for="gt-files"
+            class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-accent transition cursor-pointer select-none">
+            📎 <span data-i18n="attach_pick">เลือกไฟล์ (รูป/เอกสาร)</span>
+          </label>
+        </div>
+        <ul id="gt-attachments" class="mt-2 space-y-1.5"></ul>
+      </div>
       <div class="flex gap-2 pt-2">
         <button type="submit" class="btn-accent flex-1 py-2.5 rounded-xl font-semibold text-sm" data-i18n="save">บันทึก</button>
+        <button type="button" id="gt-delete" class="px-4 py-2.5 rounded-xl text-sm bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300 hidden" data-i18n="delete">ลบ</button>
         <button type="button" id="gt-cancel" class="px-4 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700" data-i18n="cancel">ยกเลิก</button>
       </div>
     </form>

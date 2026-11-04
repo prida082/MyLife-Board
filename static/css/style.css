@@ -51,6 +51,18 @@ body {
   font-weight: 600;
 }
 
+/* การ์ดชื่อผู้ใช้ = ทางเข้าหน้าตั้งค่า (ไฮไลต์เมื่ออยู่หน้าตั้งค่า) */
+#sidebar-user { transition: background 0.15s ease, border-color 0.15s ease; }
+#sidebar-user.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+/* ลากวางจัดเรียงวิดเจ็ต (โหมดจัดการ) */
+.dash-widget.dragging { opacity: 0.45; outline: 2px dashed var(--accent); }
+.dash-widget.drop-target { border-color: var(--accent); }
+
 .input {
   width: 100%;
   border-radius: 0.65rem;

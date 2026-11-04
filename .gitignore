@@ -16,9 +16,12 @@ data/
 # ===== Logs =====
 *.log
 
-# ===== OS / Editor =====
+# ===== OS / Editor / เครื่องมือในเครื่อง =====
 .DS_Store
 Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+.zcode/
+
+# หมายเหตุ: static/vendor/ ตั้งใจ commit ไว้ (ไลบรารี self-hosted — ผู้ clone ใหม่ต้องมีเพื่อใช้งาน offline)

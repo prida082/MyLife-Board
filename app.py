@@ -7,12 +7,13 @@ from functools import wraps
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, g, jsonify, redirect, render_template, request, session
+from flask import (Flask, g, jsonify, redirect, render_template, request,
+                   send_file, session)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import (EXPENSE_CATEGORIES, INCOME_CATEGORIES, get_db, init_db,
-                      seed_social_data, seed_user_data, set_setting)
-from services import market, news, weather
+from database import (EXPENSE_CATEGORIES, INCOME_CATEGORIES, UPLOAD_DIR, get_db,
+                      init_db, seed_social_data, seed_user_data, set_setting)
+from services import feeds, market, news, weather
 
 load_dotenv()
 
@@ -40,6 +41,8 @@ def _get_secret_key() -> str:
 app = Flask(__name__)
 app.config["SECRET_KEY"] = _get_secret_key()
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
+# ไฟล์แนบ: จำกัดขนาดรวมต่อคำขอ 16MB (รายไฟล์ 10MB ตรวจใน endpoint แนบไฟล์)
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 # ให้แก้ไฟล์ template แล้วเห็นผลทันทีโดยไม่ต้องรีสตาร์ท (โหลดใหม่เมื่อไฟล์เปลี่ยน)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 
@@ -47,6 +50,13 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,20}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+URL_RE = re.compile(r"^https?://[^\s]+\.[^\s]+$")
+
+# นามสกุลไฟล์แนบที่อนุญาต (รูปภาพ + เอกสารทั่วไป)
+ALLOWED_ATTACH_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "txt", "csv",
+                       "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip"}
+MAX_ATTACH_SIZE = 10 * 1024 * 1024  # 10MB ต่อไฟล์
+IMAGE_ATTACH_EXTS = {"png", "jpg", "jpeg", "gif", "webp"}
 
 # ---------- ข้อความ error สองภาษา (เลือกตาม cookie "lang") ----------
 
@@ -68,6 +78,7 @@ MESSAGES = {
         "date_invalid": "รูปแบบวันที่ไม่ถูกต้อง (YYYY-MM-DD)",
         "time_invalid": "รูปแบบเวลาไม่ถูกต้อง (HH:MM)",
         "month_invalid": "รูปแบบเดือนไม่ถูกต้อง (YYYY-MM)",
+        "year_invalid": "รูปแบบปีไม่ถูกต้อง (YYYY)",
         "event_title_required": "กรุณาตั้งชื่อกิจกรรม",
         "event_not_found": "ไม่พบกิจกรรม",
         "remind_invalid": "เวลาแจ้งเตือนไม่ถูกต้อง",
@@ -83,6 +94,8 @@ MESSAGES = {
         "friend_self": "ไม่สามารถเพิ่มตัวเองเป็นเพื่อนได้",
         "friend_already": "คุณเป็นเพื่อนกับผู้ใช้นี้อยู่แล้ว",
         "friend_request_sent": "ส่งคำขอเป็นเพื่อนไปแล้ว รออีกฝ่ายยอมรับ",
+        "friend_blocked": "ไม่สามารถส่งคำขอเพื่อนไปยังผู้ใช้นี้ได้",
+        "block_self": "ไม่สามารถบัญชีดำตัวเองได้",
         "friend_request_not_found": "ไม่พบคำขอเป็นเพื่อนนี้",
         "chat_no_access": "ไม่มีสิทธิ์เข้าถึงห้องแชทนี้",
         "chat_empty": "กรุณาพิมพ์ข้อความ",
@@ -95,6 +108,21 @@ MESSAGES = {
         "group_member_not_found": "ไม่พบสมาชิกคนนี้ในกลุ่ม",
         "status_invalid": "สถานะงานไม่ถูกต้อง",
         "portfolio_private": "หน้าพอร์ตโฟลิโอนี้เป็นส่วนตัว",
+        "attach_no_file": "กรุณาเลือกไฟล์ที่จะแนบ",
+        "attach_too_large": "ไฟล์ใหญ่เกิน {max}MB",
+        "attach_type_invalid": "ไม่รองรับไฟล์นามสกุลนี้",
+        "attach_not_found": "ไม่พบไฟล์แนบ",
+        "attach_no_access": "ไม่มีสิทธิ์เข้าถึงไฟล์แนบนี้",
+        "link_name_required": "กรุณาตั้งชื่อลิงก์",
+        "link_url_invalid": "รูปแบบลิงก์ไม่ถูกต้อง",
+        "link_max": "ลิงก์เต็มจำนวนสูงสุด {max} รายการ",
+        "widget_type_invalid": "ชนิดวิดเจ็ตไม่ถูกต้อง",
+        "widget_dup": "มีวิดเจ็ตนี้อยู่แล้ว",
+        "widget_not_found": "ไม่พบวิดเจ็ต",
+        "widget_max": "วิดเจ็ตเต็มจำนวนสูงสุด {max} รายการ",
+        "widget_title_required": "กรุณาตั้งชื่อวิดเจ็ต",
+        "widget_reorder_invalid": "ลำดับวิดเจ็ตไม่ถูกต้อง",
+        "feed_invalid": "ไม่สามารถอ่านลิงก์นี้ได้ — ใช้ลิงก์ช่อง YouTube หรือ RSS/Atom",
     },
     "en": {
         "login_required": "Please log in first",
@@ -113,6 +141,7 @@ MESSAGES = {
         "date_invalid": "Invalid date format (YYYY-MM-DD)",
         "time_invalid": "Invalid time format (HH:MM)",
         "month_invalid": "Invalid month format (YYYY-MM)",
+        "year_invalid": "Invalid year format (YYYY)",
         "event_title_required": "Please enter an event title",
         "event_not_found": "Event not found",
         "remind_invalid": "Invalid reminder value",
@@ -128,6 +157,8 @@ MESSAGES = {
         "friend_self": "You cannot add yourself as a friend",
         "friend_already": "You are already friends with this user",
         "friend_request_sent": "Friend request sent — waiting for them to accept",
+        "friend_blocked": "Cannot send a friend request to this user",
+        "block_self": "You cannot block yourself",
         "friend_request_not_found": "Friend request not found",
         "chat_no_access": "No access to this chat",
         "chat_empty": "Please type a message",
@@ -140,6 +171,21 @@ MESSAGES = {
         "group_member_not_found": "This member is not in the group",
         "status_invalid": "Invalid task status",
         "portfolio_private": "This portfolio is private",
+        "attach_no_file": "Please choose a file to attach",
+        "attach_too_large": "File exceeds {max}MB",
+        "attach_type_invalid": "This file type is not supported",
+        "attach_not_found": "Attachment not found",
+        "attach_no_access": "No access to this attachment",
+        "link_name_required": "Please enter a link name",
+        "link_url_invalid": "Invalid URL format",
+        "link_max": "Maximum {max} links",
+        "widget_type_invalid": "Invalid widget type",
+        "widget_dup": "This widget already exists",
+        "widget_not_found": "Widget not found",
+        "widget_max": "Maximum {max} widgets",
+        "widget_title_required": "Please enter a widget name",
+        "widget_reorder_invalid": "Invalid widget order",
+        "feed_invalid": "Cannot read this link — use a YouTube channel or RSS/Atom URL",
     },
 }
 
@@ -336,12 +382,21 @@ def portfolio_page(username):
 @login_required
 def list_transactions():
     month = (request.args.get("month") or "").strip()
+    year = (request.args.get("year") or "").strip()
     if month and not re.match(r"^\d{4}-\d{2}$", month):
         return errm("month_invalid")
+    if year and not re.match(r"^\d{4}$", year):
+        return errm("year_invalid")
     if month:
         rows = g.db.execute(
             "SELECT * FROM transactions WHERE user_id=? AND date LIKE ? ORDER BY date DESC, id DESC",
             (g.uid, month + "%"),
+        ).fetchall()
+    elif year:
+        rows = g.db.execute(
+            "SELECT * FROM transactions WHERE user_id=? AND date LIKE ?"
+            " ORDER BY date DESC, id DESC LIMIT 500",
+            (g.uid, year + "%"),
         ).fetchall()
     else:
         rows = g.db.execute(
@@ -385,7 +440,57 @@ def delete_transaction(tid):
 @app.get("/api/finance/summary")
 @login_required
 def finance_summary():
-    month = (request.args.get("month") or date.today().isoformat()[:7]).strip()
+    month = (request.args.get("month") or "").strip()
+    year = (request.args.get("year") or "").strip()
+    if month and not re.match(r"^\d{4}-\d{2}$", month):
+        return errm("month_invalid")
+    if year and not re.match(r"^\d{4}$", year):
+        return errm("year_invalid")
+
+    # ===== มุมมองรายปี (?year=YYYY) — รวมทั้งปี + กราฟ 12 เดือนของปีนั้น =====
+    if year:
+        like = year + "%"
+        cur = g.db.execute(
+            "SELECT COALESCE(SUM(amount),0) s FROM transactions"
+            " WHERE user_id=? AND type='income' AND date LIKE ?", (g.uid, like))
+        income = cur.fetchone()["s"]
+        cur = g.db.execute(
+            "SELECT COALESCE(SUM(amount),0) s FROM transactions"
+            " WHERE user_id=? AND type='expense' AND date LIKE ?", (g.uid, like))
+        expense = cur.fetchone()["s"]
+        cur = g.db.execute(
+            "SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END),0) s"
+            " FROM transactions WHERE user_id=? AND date < ?", (g.uid, f"{year}-01-01"))
+        carry = cur.fetchone()["s"]
+
+        by_cat = [row_dict(r) for r in g.db.execute(
+            "SELECT category, SUM(amount) total FROM transactions"
+            " WHERE user_id=? AND type='expense' AND date LIKE ? GROUP BY category ORDER BY total DESC",
+            (g.uid, like)).fetchall()]
+
+        months = [f"{year}-{m:02d}" for m in range(1, 13)]
+        monthly = [row_dict(r) for r in g.db.execute(
+            "SELECT substr(date,1,7) m,"
+            " SUM(CASE WHEN type='income' THEN amount ELSE 0 END) income,"
+            " SUM(CASE WHEN type='expense' THEN amount ELSE 0 END) expense"
+            " FROM transactions WHERE user_id=? AND substr(date,1,7) IN (%s) GROUP BY m ORDER BY m"
+            % ",".join("?" * len(months)), (g.uid, *months)).fetchall()]
+        monthly_map = {m["m"]: m for m in monthly}
+        monthly = [monthly_map.get(m, {"m": m, "income": 0, "expense": 0}) for m in months]
+
+        return ok({
+            "year": year,
+            "income": income,
+            "expense": expense,
+            "balance": income - expense,
+            "total_balance": carry + income - expense,
+            "by_category": by_cat,
+            "monthly": monthly,
+            "categories": {"expense": EXPENSE_CATEGORIES, "income": INCOME_CATEGORIES},
+        })
+
+    # ===== มุมมองรายเดือน (เดิม) =====
+    month = month or date.today().isoformat()[:7]
     month_start = f"{month}-01"
 
     cur = g.db.execute(
@@ -431,6 +536,208 @@ def finance_summary():
         "monthly": monthly,
         "categories": {"expense": EXPENSE_CATEGORIES, "income": INCOME_CATEGORIES},
     })
+
+
+# ---------- dashboard links (ลิงก์ของฉันบนหน้าแดชบอร์ด) ----------
+
+MAX_DASH_LINKS = 12
+
+
+def _clean_link_url(v):
+    """ตรวจและปรับรูปแบบ URL — เติม https:// อัตโนมัติถ้าไม่ระบุ scheme"""
+    url = (v or "").strip()
+    if url and "://" not in url:
+        url = "https://" + url
+    if not url or len(url) > 500 or not URL_RE.match(url):
+        raise ValueError(msg("link_url_invalid"))
+    return url
+
+
+@app.get("/api/dashboard/links")
+@login_required
+def list_dash_links():
+    rows = g.db.execute(
+        "SELECT * FROM dashboard_links WHERE user_id=? ORDER BY sort_order, id",
+        (g.uid,)).fetchall()
+    return ok([row_dict(r) for r in rows])
+
+
+@app.post("/api/dashboard/links")
+@login_required
+def add_dash_link():
+    b = body()
+    name = (b.get("name") or "").strip()
+    if not name:
+        return errm("link_name_required")
+    name = name[:60]
+    try:
+        url = _clean_link_url(b.get("url"))
+    except ValueError as e:
+        return err(str(e))
+    count = g.db.execute(
+        "SELECT COUNT(*) c FROM dashboard_links WHERE user_id=?", (g.uid,)).fetchone()["c"]
+    if count >= MAX_DASH_LINKS:
+        return errm("link_max", max=MAX_DASH_LINKS)
+    max_sort = g.db.execute(
+        "SELECT COALESCE(MAX(sort_order),0) s FROM dashboard_links WHERE user_id=?",
+        (g.uid,)).fetchone()["s"]
+    cur = g.db.execute(
+        "INSERT INTO dashboard_links (user_id, name, url, sort_order) VALUES (?,?,?,?)",
+        (g.uid, name, url, max_sort + 1))
+    g.db.commit()
+    return ok(row_dict(g.db.execute("SELECT * FROM dashboard_links WHERE id=?",
+                                    (cur.lastrowid,)).fetchone()))
+
+
+@app.delete("/api/dashboard/links/<int:lid>")
+@login_required
+def delete_dash_link(lid):
+    g.db.execute("DELETE FROM dashboard_links WHERE id=? AND user_id=?", (lid, g.uid))
+    g.db.commit()
+    return ok()
+
+
+# ---------- dashboard widgets (layout การ์ดบนหน้าแดชบอร์ด) ----------
+
+WIDGET_KEYS = ("weather", "market", "news", "upcoming", "tasks", "links", "custom", "feed")
+WIDGET_DEFAULT_SIZE = {"weather": "m", "market": "s", "news": "m",
+                       "upcoming": "s", "tasks": "s", "links": "l", "custom": "s", "feed": "m"}
+MAX_DASH_WIDGETS = 8
+
+
+def _clean_custom_fields(b, row=None):
+    """ตรวจ/ปรับข้อมูลโน้ตของวิดเจ็ต custom — คืน (custom_title, custom_body) หรือโยน ValueError"""
+    default_title = row["custom_title"] if row is not None else ""
+    default_body = row["custom_body"] if row is not None else ""
+    title = (b.get("custom_title") if b.get("custom_title") is not None else default_title)
+    title = str(title).strip()
+    if not title:
+        raise ValueError(msg("widget_title_required"))
+    body_text = (b.get("custom_body") if b.get("custom_body") is not None else default_body)
+    return title[:60], str(body_text).strip()[:2000]
+
+
+@app.get("/api/dashboard/widgets")
+@login_required
+def list_dash_widgets():
+    rows = g.db.execute(
+        "SELECT * FROM dashboard_widgets WHERE user_id=? ORDER BY sort_order, id",
+        (g.uid,)).fetchall()
+    return ok([row_dict(r) for r in rows])
+
+
+@app.get("/api/widget-feed/<int:wid>")
+@login_required
+def widget_feed_items(wid):
+    """รายการล่าสุดของวิดเจ็ตฟีด (custom_body = RSS URL ที่ resolve แล้ว)"""
+    row = g.db.execute("SELECT * FROM dashboard_widgets WHERE id=? AND user_id=?",
+                       (wid, g.uid)).fetchone()
+    if not row:
+        return errm("widget_not_found", 404)
+    if row["widget_key"] != "feed":
+        return errm("widget_type_invalid")
+    try:
+        data = feeds.fetch_feed(row["custom_body"])
+    except Exception:
+        return errm("feed_invalid")
+    return ok({"title": data["title"], "items": data["items"]})
+
+
+@app.put("/api/dashboard/widgets/reorder")
+@login_required
+def reorder_dash_widgets():
+    """รับลำดับ id ใหม่ทั้งชุด (จากลากวาง / ปุ่ม ▲▼) แล้วบันทึก sort_order"""
+    order = body().get("order")
+    if not isinstance(order, list) or not order:
+        return errm("widget_reorder_invalid")
+    mine = sorted(r["id"] for r in g.db.execute(
+        "SELECT id FROM dashboard_widgets WHERE user_id=?", (g.uid,)).fetchall())
+    try:
+        ids = [int(x) for x in order]
+    except (TypeError, ValueError):
+        return errm("widget_reorder_invalid")
+    if sorted(ids) != mine or len(set(ids)) != len(ids):
+        return errm("widget_reorder_invalid")
+    for pos, wid in enumerate(ids):
+        g.db.execute("UPDATE dashboard_widgets SET sort_order=? WHERE id=? AND user_id=?",
+                     (pos, wid, g.uid))
+    g.db.commit()
+    return list_dash_widgets()
+
+
+@app.post("/api/dashboard/widgets")
+@login_required
+def add_dash_widget():
+    b = body()
+    key = b.get("widget_key")
+    if key not in WIDGET_KEYS:
+        return errm("widget_type_invalid")
+    size = b.get("size") if b.get("size") in ("s", "m", "l") else WIDGET_DEFAULT_SIZE[key]
+    custom_title = custom_body = ""
+    if key == "custom":
+        try:
+            custom_title, custom_body = _clean_custom_fields(b)
+        except ValueError as e:
+            return err(str(e))
+    if key == "feed":
+        custom_title = (b.get("custom_title") or "").strip()[:60]
+        try:
+            custom_body = feeds.resolve_feed_url(b.get("custom_body"))
+            feeds.fetch_feed(custom_body)  # ทดสอบว่าอ่านได้จริงก่อนบันทึก
+        except ValueError:
+            return errm("feed_invalid")
+        except Exception:
+            return errm("feed_invalid")
+    # ชนิด fixed มีได้ใบเดียว (partial index บังคับ) — custom สร้างซ้ำได้หลายใบ
+    if key != "custom" and g.db.execute("SELECT 1 FROM dashboard_widgets WHERE user_id=? AND widget_key=?",
+                                        (g.uid, key)).fetchone():
+        return errm("widget_dup", 409)
+    count = g.db.execute(
+        "SELECT COUNT(*) c FROM dashboard_widgets WHERE user_id=?", (g.uid,)).fetchone()["c"]
+    if count >= MAX_DASH_WIDGETS:
+        return errm("widget_max", max=MAX_DASH_WIDGETS)
+    max_sort = g.db.execute(
+        "SELECT COALESCE(MAX(sort_order),0) s FROM dashboard_widgets WHERE user_id=?",
+        (g.uid,)).fetchone()["s"]
+    cur = g.db.execute(
+        "INSERT INTO dashboard_widgets (user_id, widget_key, size, sort_order,"
+        " custom_title, custom_body) VALUES (?,?,?,?,?,?)",
+        (g.uid, key, size, max_sort + 1, custom_title, custom_body))
+    g.db.commit()
+    return ok(row_dict(g.db.execute("SELECT * FROM dashboard_widgets WHERE id=?",
+                                    (cur.lastrowid,)).fetchone()))
+
+
+@app.put("/api/dashboard/widgets/<int:wid>")
+@login_required
+def update_dash_widget(wid):
+    """ปรับขนาด และ/หรือ แก้เนื้อหาโน้ต (custom) ของวิดเจ็ต"""
+    row = g.db.execute("SELECT * FROM dashboard_widgets WHERE id=? AND user_id=?",
+                       (wid, g.uid)).fetchone()
+    if not row:
+        return errm("widget_not_found", 404)
+    b = body()
+    size = b.get("size")
+    if size not in ("s", "m", "l"):
+        size = row["size"]
+    custom_title, custom_body = row["custom_title"], row["custom_body"]
+    if row["widget_key"] == "custom" and ("custom_title" in b or "custom_body" in b):
+        try:
+            custom_title, custom_body = _clean_custom_fields(b, row)
+        except ValueError as e:
+            return err(str(e))
+    g.db.execute("UPDATE dashboard_widgets SET size=?, custom_title=?, custom_body=?"
+                 " WHERE id=? AND user_id=?", (size, custom_title, custom_body, wid, g.uid))
+    g.db.commit()
+    return ok(row_dict(g.db.execute("SELECT * FROM dashboard_widgets WHERE id=?", (wid,)).fetchone()))
+
+
+@app.delete("/api/dashboard/widgets/<int:wid>")
+@login_required
+def delete_dash_widget(wid):
+    g.db.execute("DELETE FROM dashboard_widgets WHERE id=? AND user_id=?", (wid, g.uid))
+    g.db.commit()
+    return ok()
 
 
 # ---------- events (ตารางเวลา) ----------
@@ -532,13 +839,89 @@ def delete_event(eid):
 
 # ---------- tasks (สิ่งที่ต้องทำ) ----------
 
+ATTACH_SELECT_SQL = (
+    "SELECT a.*, u.display_name AS uploader_name"
+    " FROM task_attachments a JOIN users u ON u.id=a.user_id"
+)
+
+USER_NAME_SQL = (
+    "SELECT u.id, u.display_name,"
+    " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar,"
+    " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar_image'),'') avatar_image FROM users u"
+)
+
+
+def _attachments_by_task(where_sql: str, args: tuple) -> dict:
+    """ดึงไฟล์แนบหลายงานพร้อมกัน คืน dict จำกด task id → list ของ attachment dict"""
+    groups: dict = {}
+    for r in g.db.execute(f"{ATTACH_SELECT_SQL} WHERE {where_sql}", args).fetchall():
+        d = row_dict(r)
+        d["is_image"] = (d["original_name"].rsplit(".", 1)[-1].lower() in IMAGE_ATTACH_EXTS)
+        groups.setdefault(d["group_task_id"] or d["task_id"], []).append(d)
+    return groups
+
+
+def _save_upload_file(file) -> tuple[str, str, int]:
+    """ตรวจและบันทึกไฟล์แนบลง data/uploads/ — คืน (stored_name, mime, size)
+    โยน ValueError ถ้าไม่ผ่านเงื่อนไข (ข้อความ error แปลแล้ว)"""
+    name = (file.filename or "").strip()
+    if not name:
+        raise ValueError(msg("attach_no_file"))
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in ALLOWED_ATTACH_EXTS:
+        raise ValueError(msg("attach_type_invalid"))
+    data = file.read()
+    if len(data) > MAX_ATTACH_SIZE:
+        raise ValueError(msg("attach_too_large", max=10))
+    stored = secrets.token_hex(16) + (f".{ext}" if ext else "")
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    (UPLOAD_DIR / stored).write_bytes(data)
+    return stored, (file.mimetype or ""), len(data)
+
+
+def _delete_upload_files(stored_names) -> None:
+    for name in stored_names:
+        try:
+            (UPLOAD_DIR / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _attachment_access(aid: int):
+    """คืนแถวไฟล์แนบถ้าผู้ใช้มีสิทธิ์ (เจ้าของงานส่วนตัว / สมาชิกกลุ่มของงานกลุ่ม) ไม่งั้น None"""
+    row = g.db.execute("SELECT * FROM task_attachments WHERE id=?", (aid,)).fetchone()
+    if not row:
+        return None, "attach_not_found"
+    if row["task_id"] is not None:
+        task = g.db.execute("SELECT user_id FROM tasks WHERE id=?", (row["task_id"],)).fetchone()
+        ok = task and task["user_id"] == g.uid
+    else:
+        gtask = g.db.execute("SELECT group_id FROM group_tasks WHERE id=?",
+                             (row["group_task_id"],)).fetchone()
+        ok = False
+        if gtask:
+            ok = g.db.execute("SELECT 1 FROM group_members WHERE group_id=? AND user_id=?",
+                              (gtask["group_id"], g.uid)).fetchone() is not None
+    return (row, None) if ok else (None, "attach_no_access")
+
+
 @app.get("/api/tasks")
 @login_required
 def list_tasks():
     rows = g.db.execute(
-        "SELECT * FROM tasks WHERE user_id=? ORDER BY done, CASE priority WHEN 'high' THEN 0"
-        " WHEN 'medium' THEN 1 ELSE 2 END, due_date, id DESC", (g.uid,)).fetchall()
-    return ok([row_dict(r) for r in rows])
+        f"SELECT t.*, u.display_name AS created_by_name FROM tasks t"
+        f" JOIN users u ON u.id=t.user_id WHERE t.user_id=?"
+        f" ORDER BY t.done, CASE t.priority WHEN 'high' THEN 0"
+        f" WHEN 'medium' THEN 1 ELSE 2 END, t.due_date, t.id DESC", (g.uid,)).fetchall()
+    attaches = _attachments_by_task("a.task_id IN (SELECT id FROM tasks WHERE user_id=?)", (g.uid,))
+    result = []
+    for r in rows:
+        d = row_dict(r)
+        d["attachments"] = attaches.get(d["id"], [])
+        # งานส่วนตัวมีเจ้าของเป็นผู้สร้าง/แก้ไขคนเดียว
+        d["updated_by_name"] = d["created_by_name"]
+        result.append(d)
+    return ok(result)
 
 
 @app.post("/api/tasks")
@@ -582,9 +965,161 @@ def update_task(tid):
 @app.delete("/api/tasks/<int:tid>")
 @login_required
 def delete_task(tid):
+    _delete_upload_files(
+        r["stored_name"] for r in g.db.execute(
+            "SELECT stored_name FROM task_attachments WHERE task_id=?", (tid,)).fetchall())
     g.db.execute("DELETE FROM tasks WHERE id=? AND user_id=?", (tid, g.uid))
     g.db.commit()
     return ok()
+
+
+# ---------- ไฟล์แนบ (ใช้ร่วมงานส่วนตัวและงานกลุ่ม) ----------
+
+@app.post("/api/tasks/<int:tid>/attachments")
+@login_required
+def add_task_attachment(tid):
+    if not g.db.execute("SELECT 1 FROM tasks WHERE id=? AND user_id=?", (tid, g.uid)).fetchone():
+        return errm("task_not_found", 404)
+    data, error = _create_attachment(task_id=tid)
+    if error:
+        return err(error)
+    return ok(data)
+
+
+@app.post("/api/group-tasks/<int:tid>/attachments")
+@login_required
+def add_group_task_attachment(tid):
+    row = g.db.execute("SELECT * FROM group_tasks WHERE id=?", (tid,)).fetchone()
+    if not row:
+        return errm("task_not_found", 404)
+    _, mem = _group_and_member(row["group_id"], g.uid)
+    if not mem:
+        return errm("group_not_found", 404)
+    data, error = _create_attachment(group_task_id=tid)
+    if error:
+        return err(error)
+    # การอัปโหลดไฟล์นับเป็นการแก้ไขงานด้วย
+    g.db.execute(
+        "UPDATE group_tasks SET updated_by=?, updated_at=datetime('now','localtime') WHERE id=?",
+        (g.uid, tid))
+    g.db.commit()
+    return ok(data)
+
+
+def _create_attachment(task_id=None, group_task_id=None):
+    """บันทึกไฟล์จากฟอร์ม multipart ลงดิสก์ + ลงฐานข้อมูล
+    คืน (attachment dict, None) หรือ (None, ข้อความ error) — ผู้เรียกตรวจสิทธิ์งานแล้ว"""
+    file = request.files.get("file")
+    if file is None:
+        return None, msg("attach_no_file")
+    try:
+        stored, mime, size = _save_upload_file(file)
+    except ValueError as e:
+        return None, str(e)
+    try:
+        cur = g.db.execute(
+            "INSERT INTO task_attachments (task_id, group_task_id, user_id, stored_name,"
+            " original_name, mime_type, size) VALUES (?,?,?,?,?,?,?)",
+            (task_id, group_task_id, g.uid, stored, (file.filename or "").strip(), mime, size))
+        g.db.commit()
+    except Exception:
+        _delete_upload_files([stored])
+        raise
+    row = g.db.execute(f"{ATTACH_SELECT_SQL} WHERE a.id=?", (cur.lastrowid,)).fetchone()
+    d = row_dict(row)
+    d["is_image"] = d["original_name"].rsplit(".", 1)[-1].lower() in IMAGE_ATTACH_EXTS
+    return d, None
+
+
+@app.get("/api/attachments/<int:aid>/download")
+@login_required
+def download_attachment(aid):
+    row, error = _attachment_access(aid)
+    if error:
+        return errm(error, 404 if error == "attach_not_found" else 403)
+    path = UPLOAD_DIR / row["stored_name"]
+    if not path.is_file():
+        return errm("attach_not_found", 404)
+    as_attachment = request.args.get("dl") == "1"
+    return send_file(path, mimetype=row["mime_type"] or "application/octet-stream",
+                     as_attachment=as_attachment,
+                     download_name=row["original_name"] or row["stored_name"])
+
+
+@app.delete("/api/attachments/<int:aid>")
+@login_required
+def delete_attachment(aid):
+    row, error = _attachment_access(aid)
+    if error:
+        return errm(error, 404 if error == "attach_not_found" else 403)
+    if row["user_id"] != g.uid:
+        return errm("attach_no_access", 403)  # ลบได้เฉพาะผู้อัปโหลด
+    g.db.execute("DELETE FROM task_attachments WHERE id=?", (aid,))
+    g.db.commit()
+    _delete_upload_files([row["stored_name"]])
+    return ok()
+
+
+# ---------- รูปโปรไฟล์ (avatar photo — ไม่มีรูปแสดง emoji ตาม settings 'avatar') ----------
+
+MAX_AVATAR_SIZE = 5 * 1024 * 1024  # 5MB
+AVATAR_NAME_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|jpeg|gif|webp)$")
+
+
+def _get_old_avatar(uid: int) -> str:
+    """คืนชื่อไฟล์รูปโปรไฟล์เดิมของผู้ใช้ (ว่างถ้าไม่มี)"""
+    row = g.db.execute("SELECT value FROM settings WHERE user_id=? AND key='avatar_image'",
+                       (uid,)).fetchone()
+    return row["value"] if row else ""
+
+
+@app.post("/api/profile/avatar")
+@login_required
+def upload_avatar():
+    file = request.files.get("file")
+    name = (file.filename or "").strip() if file else ""
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if not file or not name:
+        return errm("attach_no_file")
+    if ext not in IMAGE_ATTACH_EXTS:
+        return errm("attach_type_invalid")
+    data = file.read()
+    if len(data) > MAX_AVATAR_SIZE:
+        return errm("attach_too_large", max=5)
+    stored = secrets.token_hex(16) + f".{ext}"
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    (UPLOAD_DIR / stored).write_bytes(data)
+    old = _get_old_avatar(g.uid)
+    if old and re.match(AVATAR_NAME_RE, old):
+        _delete_upload_files([old])  # เก็บกวาดรูปเก่า (อัปโหลดใหม่ทับเสมอ)
+    set_setting(g.db, g.uid, "avatar_image", stored)
+    g.db.commit()
+    return ok(read_settings(g.uid))
+
+
+@app.delete("/api/profile/avatar")
+@login_required
+def remove_avatar():
+    old = _get_old_avatar(g.uid)
+    if old:
+        if re.match(AVATAR_NAME_RE, old):
+            _delete_upload_files([old])
+        g.db.execute("DELETE FROM settings WHERE user_id=? AND key='avatar_image'", (g.uid,))
+        g.db.commit()
+    return ok(read_settings(g.uid))
+
+
+@app.get("/api/users/<int:uid>/avatar")
+def serve_avatar(uid):
+    """เสิร์ฟรูปโปรไฟล์ (public — โชว์บน portfolio สาธารณะ/แชทเพื่อน)
+    เสิร์ฟเฉพาะไฟล์ที่ระบบสร้างเอง (ชื่อตรงรูปแบบ) กัน path traversal"""
+    stored = _get_old_avatar(uid)
+    if not stored or not re.match(AVATAR_NAME_RE, stored):
+        return errm("attach_not_found", 404)
+    path = UPLOAD_DIR / stored
+    if not path.is_file():
+        return errm("attach_not_found", 404)
+    return send_file(path, mimetype=f"image/{'jpeg' if stored.endswith('jpg') else stored.rsplit('.', 1)[-1]}")
 
 
 # ---------- profile (ต่อผู้ใช้) ----------
@@ -898,10 +1433,11 @@ def public_portfolio_info(username):
         # หน้าส่วนตัว — คืนเครื่องหมายให้หน้าเว็บแสดงข้อความแทนข้อมูล
         return ok({"private": True, "display_name": user["display_name"]})
     uid = user["id"]
-    public_keys = ("avatar", "profile_name", "profile_title", "theme", "accent",
+    public_keys = ("avatar", "avatar_image", "profile_name", "profile_title", "theme", "accent",
                    "portfolio_about", "portfolio_visibility")
     settings = read_settings(uid)
     return ok({
+        "owner_id": user["id"],
         "display_name": user["display_name"],
         "settings": {k: settings.get(k, "") for k in public_keys},
     })
@@ -965,7 +1501,8 @@ TASK_STAGES = ("created", "in_progress", "done", "testing", "final")
 
 USER_CARD_SQL = (
     "SELECT u.id, u.username, u.display_name,"
-    " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar FROM users u"
+    " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar,"
+    " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar_image'),'') avatar_image FROM users u"
 )
 
 
@@ -974,6 +1511,14 @@ def _is_friend(uid, other):
         "SELECT 1 FROM friendships WHERE status='accepted' AND"
         " ((requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?))",
         (uid, other, other, uid)).fetchone() is not None
+
+
+def _is_blocked_either(a, b):
+    """True = มีคนใดคนหนึ่งบัญชีดำอีกฝ่ายไว้ (ห้ามส่งคำขอเพื่อน/แชท DM)"""
+    return g.db.execute(
+        "SELECT 1 FROM user_blocks WHERE"
+        " (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)",
+        (a, b, b, a)).fetchone() is not None
 
 
 def _group_and_member(gid, uid):
@@ -1000,13 +1545,15 @@ def friends_list():
         (uid, uid, uid)).fetchall()]
     incoming = [row_dict(r) for r in g.db.execute(
         "SELECT f.id AS request_id, u.id, u.username, u.display_name,"
-        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar"
+        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar,"
+        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar_image'),'') avatar_image"
         " FROM friendships f JOIN users u ON u.id=f.requester_id"
         " WHERE f.status='pending' AND f.addressee_id=? ORDER BY f.created_at",
         (uid,)).fetchall()]
     outgoing = [row_dict(r) for r in g.db.execute(
         "SELECT f.id AS request_id, u.id, u.username, u.display_name,"
-        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar"
+        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar,"
+        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar_image'),'') avatar_image"
         " FROM friendships f JOIN users u ON u.id=f.addressee_id"
         " WHERE f.status='pending' AND f.requester_id=? ORDER BY f.created_at",
         (uid,)).fetchall()]
@@ -1016,12 +1563,14 @@ def friends_list():
 @app.post("/api/friends/request")
 @login_required
 def friends_request():
-    username = (body().get("username") or "").strip().lower()
-    target = g.db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+    # รองรับทั้งชื่อผู้ใช้และอีเมล (มี "@" = หาด้วยอีเมล)
+    target = _resolve_user(body().get("username"))
     if not target:
         return errm("user_not_found", 404)
     if target["id"] == g.uid:
         return errm("friend_self")
+    if _is_blocked_either(g.uid, target["id"]):
+        return errm("friend_blocked")
     if _is_friend(g.uid, target["id"]):
         return errm("friend_already")
 
@@ -1080,16 +1629,124 @@ def friends_remove(fuid):
     return ok()
 
 
+# ----- บัญชีดำ (block) -----
+
+@app.get("/api/blocks")
+@login_required
+def blocks_list():
+    rows = g.db.execute(
+        f"{USER_CARD_SQL} WHERE u.id IN (SELECT blocked_id FROM user_blocks WHERE blocker_id=?)"
+        " ORDER BY u.display_name", (g.uid,)).fetchall()
+    return ok([row_dict(r) for r in rows])
+
+
+def _block_user_by_id(uid):
+    """บัญชีดำ: ตัดเพื่อน/คำขอค้างระหว่างสองคน และห้ามติดต่อ (คำขอเพื่อน/แชท DM) อีก"""
+    g.db.execute("INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id) VALUES (?,?)",
+                 (g.uid, uid))
+    # ตัดความสัมพันธ์: เลิกเพื่อน + ลบคำขอค้างทั้งสองทาง (ประวัติแชทคงอยู่แต่เข้าถึงไม่ได้)
+    g.db.execute(
+        "DELETE FROM friendships WHERE"
+        " (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?)",
+        (g.uid, uid, uid, g.uid))
+
+
+def _resolve_user(identifier):
+    """หา user จากชื่อผู้ใช้หรืออีเมล (มี "@" = อีเมล)"""
+    identifier = (identifier or "").strip().lower()
+    if "@" in identifier:
+        return g.db.execute("SELECT * FROM users WHERE email=?", (identifier,)).fetchone()
+    return g.db.execute("SELECT * FROM users WHERE username=?", (identifier,)).fetchone()
+
+
+@app.post("/api/blocks")
+@login_required
+def add_block_by_identifier():
+    """บัญชีดำล่วงหน้าด้วยชื่อผู้ใช้หรืออีเมล (จากหน้าจัดการบัญชีดำในหน้าตั้งค่า)"""
+    target = _resolve_user(body().get("identifier"))
+    if not target:
+        return errm("user_not_found", 404)
+    if target["id"] == g.uid:
+        return errm("block_self")
+    _block_user_by_id(target["id"])
+    g.db.commit()
+    return ok({"id": target["id"], "username": target["username"],
+               "display_name": target["display_name"]})
+
+
+@app.post("/api/blocks/<int:uid>")
+@login_required
+def block_user(uid):
+    target = g.db.execute("SELECT id FROM users WHERE id=?", (uid,)).fetchone()
+    if not target:
+        return errm("user_not_found", 404)
+    if uid == g.uid:
+        return errm("block_self")
+    _block_user_by_id(uid)
+    g.db.commit()
+    return ok()
+
+
+@app.delete("/api/blocks/<int:uid>")
+@login_required
+def unblock_user(uid):
+    g.db.execute("DELETE FROM user_blocks WHERE blocker_id=? AND blocked_id=?", (g.uid, uid))
+    g.db.commit()
+    return ok()
+
+
 # ----- แชท (DM ระหว่างเพื่อน + แชทกลุ่ม) -----
 
 def _chat_access(kind, ref_id):
     """ตรวจสิทธิ์เข้าถึงห้องแชท — คืน True/False"""
     if kind == "dm":
-        return _is_friend(g.uid, ref_id)
+        return _is_friend(g.uid, ref_id) and not _is_blocked_either(g.uid, ref_id)
     if kind == "group":
         _, mem = _group_and_member(ref_id, g.uid)
         return mem is not None
     return False
+
+
+def _mark_chat_read(kind, ref_id):
+    """บันทึกว่าผู้เรียกอ่านถึงข้อความล่าสุดของห้องนี้แล้ว (ใช้ทำ mark ✓✓ อ่านแล้ว)"""
+    if kind == "dm":
+        row = g.db.execute(
+            "SELECT COALESCE(MAX(id),0) m FROM chat_messages WHERE kind='dm'"
+            " AND ((sender_id=? AND ref_id=?) OR (sender_id=? AND ref_id=?))",
+            (g.uid, ref_id, ref_id, g.uid)).fetchone()
+    else:
+        row = g.db.execute(
+            "SELECT COALESCE(MAX(id),0) m FROM chat_messages WHERE kind='group' AND ref_id=?",
+            (ref_id,)).fetchone()
+    if not row["m"]:
+        return
+    g.db.execute(
+        "INSERT INTO chat_last_read (user_id, kind, ref_id, last_read_id, updated_at)"
+        " VALUES (?,?,?,?,datetime('now','localtime'))"
+        " ON CONFLICT(user_id, kind, ref_id) DO UPDATE SET"
+        " last_read_id=MAX(last_read_id, excluded.last_read_id),"
+        " updated_at=excluded.updated_at",
+        (g.uid, kind, ref_id, row["m"]))
+
+
+def _chat_read_upto(kind, ref_id):
+    """คืน id ข้อความสูงสุดที่ "อีกฝ่ายทุกคน" อ่านถึงแล้ว
+    (DM = คู่แชท / กลุ่ม = สมาชิกคนที่อ่านช้าสุด — ข้อความเราที่ id ≤ ค่านี้คือ ✓✓ อ่านแล้ว)"""
+    if kind == "dm":
+        row = g.db.execute(
+            "SELECT last_read_id FROM chat_last_read WHERE user_id=? AND kind='dm' AND ref_id=?",
+            (ref_id, g.uid)).fetchone()
+        return row["last_read_id"] if row else 0
+    latest = g.db.execute(
+        "SELECT COALESCE(MAX(id),0) m FROM chat_messages WHERE kind='group' AND ref_id=?",
+        (ref_id,)).fetchone()["m"]
+    rows = g.db.execute(
+        "SELECT lr.last_read_id FROM group_members gm"
+        " LEFT JOIN chat_last_read lr ON lr.user_id=gm.user_id AND lr.kind='group' AND lr.ref_id=?"
+        " WHERE gm.group_id=? AND gm.user_id != ?", (ref_id, ref_id, g.uid)).fetchall()
+    if not rows:
+        return latest  # ไม่มีสมาชิกอื่น — ถือว่าอ่านหมด
+    return min((r["last_read_id"] or 0) for r in rows)
 
 
 @app.get("/api/chat/<kind>/<int:ref_id>")
@@ -1103,7 +1760,8 @@ def chat_messages(kind, ref_id):
         after = 0
     base_sql = (
         "SELECT m.*, u.username AS sender_username, u.display_name AS sender_name,"
-        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') AS sender_avatar"
+        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') AS sender_avatar,"
+        " COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar_image'),'') AS sender_avatar_image"
         " FROM chat_messages m JOIN users u ON u.id=m.sender_id WHERE")
     if kind == "dm":
         rows = g.db.execute(
@@ -1115,7 +1773,42 @@ def chat_messages(kind, ref_id):
         rows = g.db.execute(
             base_sql + " m.kind='group' AND m.ref_id=? AND m.id>? ORDER BY m.id LIMIT 200",
             (ref_id, after)).fetchall()
-    return ok([row_dict(r) for r in rows])
+    # การเปิดดูห้อง = การอ่าน (mark read ให้ผู้เรียกอัตโนมัติ)
+    _mark_chat_read(kind, ref_id)
+    g.db.commit()
+    return ok({"messages": [row_dict(r) for r in rows],
+               "read_upto": _chat_read_upto(kind, ref_id)})
+
+
+@app.get("/api/chat/unread")
+@login_required
+def chat_unread_counts():
+    """นับข้อความที่ยังไม่ได้อ่านของทุกห้องแชท (ห้องที่ไม่เคยเปิด = นับทุกข้อความที่เข้ามา)"""
+    my_reads = {(r["kind"], r["ref_id"]): r["last_read_id"] for r in g.db.execute(
+        "SELECT kind, ref_id, last_read_id FROM chat_last_read WHERE user_id=?",
+        (g.uid,)).fetchall()}
+    dm = {}
+    for f in g.db.execute(
+        "SELECT CASE WHEN f.requester_id=? THEN f.addressee_id ELSE f.requester_id END fid"
+        " FROM friendships f WHERE f.status='accepted' AND (f.requester_id=? OR f.addressee_id=?)",
+        (g.uid, g.uid, g.uid)).fetchall():
+        fid = f["fid"]
+        lr = my_reads.get(("dm", fid), 0)
+        dm[fid] = g.db.execute(
+            "SELECT COUNT(*) c FROM chat_messages WHERE kind='dm'"
+            " AND ((sender_id=? AND ref_id=?) OR (sender_id=? AND ref_id=?))"
+            " AND id>? AND sender_id != ?",
+            (g.uid, fid, fid, g.uid, lr, g.uid)).fetchone()["c"]
+    group = {}
+    for grp in g.db.execute(
+        "SELECT g.id gid FROM groups g JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=?",
+        (g.uid,)).fetchall():
+        gid = grp["gid"]
+        lr = my_reads.get(("group", gid), 0)
+        group[gid] = g.db.execute(
+            "SELECT COUNT(*) c FROM chat_messages WHERE kind='group' AND ref_id=?"
+            " AND id>? AND sender_id != ?", (gid, lr, g.uid)).fetchone()["c"]
+    return ok({"dm": dm, "group": group})
 
 
 @app.post("/api/chat/<kind>/<int:ref_id>")
@@ -1186,7 +1879,8 @@ def group_detail(gid):
         return errm("group_not_found", 404)
     members = [row_dict(r) for r in g.db.execute(
         f"SELECT gm.role, gm.user_id, u.username, u.display_name,"
-        f" COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar"
+        f" COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') avatar,"
+        f" COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar_image'),'') avatar_image"
         f" FROM group_members gm JOIN users u ON u.id=gm.user_id"
         f" WHERE gm.group_id=? ORDER BY CASE gm.role WHEN 'owner' THEN 0 ELSE 1 END, u.display_name",
         (gid,)).fetchall()]
@@ -1206,8 +1900,13 @@ def groups_delete(gid):
         return errm("group_not_found", 404)
     if mem["role"] != "owner":
         return errm("group_owner_only", 403)
+    _delete_upload_files(
+        r["stored_name"] for r in g.db.execute(
+            "SELECT a.stored_name FROM task_attachments a"
+            " JOIN group_tasks t ON t.id=a.group_task_id WHERE t.group_id=?", (gid,)).fetchall())
     g.db.execute("DELETE FROM group_tasks WHERE group_id=?", (gid,))
     g.db.execute("DELETE FROM chat_messages WHERE kind='group' AND ref_id=?", (gid,))
+    g.db.execute("DELETE FROM chat_last_read WHERE kind='group' AND ref_id=?", (gid,))
     g.db.execute("DELETE FROM group_members WHERE group_id=?", (gid,))
     g.db.execute("DELETE FROM groups WHERE id=?", (gid,))
     g.db.commit()
@@ -1249,11 +1948,20 @@ def group_tasks_list(gid):
     if not mem:
         return errm("group_not_found", 404)
     rows = g.db.execute(
-        f"SELECT t.*, u.display_name AS assignee_name,"
-        f" COALESCE((SELECT value FROM settings WHERE user_id=u.id AND key='avatar'),'🙂') assignee_avatar"
-        f" FROM group_tasks t LEFT JOIN users u ON u.id=t.assignee_id"
+        f"SELECT t.*, ua.display_name AS assignee_name, ua.avatar AS assignee_avatar,"
+        f" uc.display_name AS created_by_name, uc.avatar AS created_by_avatar,"
+        f" uu.display_name AS updated_by_name, uu.avatar AS updated_by_avatar"
+        f" FROM group_tasks t"
+        f" LEFT JOIN ({USER_NAME_SQL}) ua ON ua.id=t.assignee_id"
+        f" JOIN ({USER_NAME_SQL}) uc ON uc.id=t.created_by"
+        f" LEFT JOIN ({USER_NAME_SQL}) uu ON uu.id=t.updated_by"
         f" WHERE t.group_id=? ORDER BY t.id", (gid,)).fetchall()
-    return ok([row_dict(r) for r in rows])
+    task_ids = [r["id"] for r in rows]
+    attaches = {}
+    if task_ids:
+        marks = ",".join("?" * len(task_ids))
+        attaches = _attachments_by_task(f"a.group_task_id IN ({marks})", tuple(task_ids))
+    return ok([{**row_dict(r), "attachments": attaches.get(r["id"], [])} for r in rows])
 
 
 @app.post("/api/groups/<int:gid>/tasks")
@@ -1306,11 +2014,11 @@ def group_task_update(tid):
         return errm("due_invalid")
     g.db.execute(
         "UPDATE group_tasks SET title=?, description=?, assignee_id=?, status=?, due_date=?,"
-        " updated_at=datetime('now','localtime') WHERE id=?",
+        " updated_by=?, updated_at=datetime('now','localtime') WHERE id=?",
         ((b.get("title") or row["title"]).strip() or row["title"],
          (b.get("description") if b.get("description") is not None else row["description"]).strip(),
          assignee if assignee else None,
-         status, due, tid))
+         status, due, g.uid, tid))
     g.db.commit()
     return ok(row_dict(g.db.execute("SELECT * FROM group_tasks WHERE id=?", (tid,)).fetchone()))
 
@@ -1324,6 +2032,9 @@ def group_task_delete(tid):
     _, mem = _group_and_member(row["group_id"], g.uid)
     if not mem:
         return errm("group_not_found", 404)
+    _delete_upload_files(
+        r["stored_name"] for r in g.db.execute(
+            "SELECT stored_name FROM task_attachments WHERE group_task_id=?", (tid,)).fetchall())
     g.db.execute("DELETE FROM group_tasks WHERE id=?", (tid,))
     g.db.commit()
     return ok()

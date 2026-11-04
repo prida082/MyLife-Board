@@ -30,8 +30,12 @@ function fmtMoney(n) {
 async function api(path, opts = {}) {
   const init = { method: opts.method || "GET" };
   if (opts.body !== undefined) {
-    init.headers = { "Content-Type": "application/json" };
-    init.body = JSON.stringify(opts.body);
+    if (opts.body instanceof FormData) {
+      init.body = opts.body; // แนบไฟล์ — ให้เบราว์เซอร์ตั้ง Content-Type multipart เอง
+    } else {
+      init.headers = { "Content-Type": "application/json" };
+      init.body = JSON.stringify(opts.body);
+    }
   }
   const res = await fetch(path, init);
   if (res.status === 401) {
@@ -49,14 +53,44 @@ const state = {
   user: null,
   profile: {},
   txType: "expense",
+  finMode: "month",    // month | year (หน้าการเงิน)
   taskFilter: "all",
   weekOffset: 0,
+  schedMode: "week",   // week | month
+  monthCursor: "",     // YYYY-MM (โหมดเดือน)
   charts: {},
   communityTab: "friends",
-  chat: { peer: null, lastId: 0 },
+  settingsTab: "profile",
+  chat: { peer: null, lastId: 0, readUpto: 0 },
   selectedGroup: null,
   groupDetail: null,
+  dashWidgets: [],
+  blockedUsers: [],
+  dashWidgetsEdit: false,
+  draggingWidgetId: null,
+  editingWidgetId: null,
+  dashTasks: [],   // ข้อมูลล่าสุดสำหรับวิดเจ็ต upcoming/tasks
+  dashEvents: [],
+  dashLinks: [],
+  dashLinksEdit: false,
+  // ไฟล์แนบที่เลือกไว้แต่ยังไม่อัปโหลด (ต่อท้ายหลังบันทึกงาน)
+  pendingTaskFiles: [],
+  editTaskAttachments: [],   // ไฟล์แนบเดิมของงานส่วนตัวที่กำลังแก้ไข
+  pendingGtaskFiles: [],
+  editGtaskAttachments: [],  // ไฟล์แนบเดิมของงานกลุ่มที่กำลังแก้ไข
 };
+
+// เทมเพลตลิงก์พร้อมใช้บนแดชบอร์ด (กดเดียวเพิ่มได้)
+const LINK_TEMPLATES = [
+  { name: "Google News", url: "https://news.google.com", icon: "/static/vendor/favicons/google-news.png" },
+  { name: "YouTube", url: "https://www.youtube.com", icon: "/static/vendor/favicons/youtube.png" },
+  { name: "Gmail", url: "https://mail.google.com", icon: "/static/vendor/favicons/gmail.png" },
+  { name: "GitHub", url: "https://github.com", icon: "/static/vendor/favicons/github.png" },
+  { name: "Facebook", url: "https://www.facebook.com", icon: "/static/vendor/favicons/facebook.png" },
+  { name: "ChatGPT", url: "https://chatgpt.com", icon: "/static/vendor/favicons/chatgpt.png" },
+  { name: "Wikipedia", url: "https://www.wikipedia.org", icon: "/static/vendor/favicons/wikipedia.png" },
+  { name: "Google", url: "https://www.google.com", icon: "/static/vendor/favicons/google.png" },
+];
 
 const STAGES = [
   { key: "created", labelKey: "stage_created", color: "#94a3b8" },
@@ -91,6 +125,44 @@ function toast(msg, kind = "", ms = 4000) {
   }, ms);
 }
 
+/* ยืนยันด้วย SweetAlert2 (แทน confirm() ของเบราว์เซอร์) — คืน Promise<boolean> */
+function confirmDialog(title, { confirmText = t("delete"), icon = "warning" } = {}) {
+  return Swal.fire({
+    title,
+    icon,
+    showCancelButton: true,
+    reverseButtons: true,
+    confirmButtonText: confirmText,
+    cancelButtonText: t("cancel"),
+    confirmButtonColor: "#ef4444",
+  }).then((r) => r.isConfirmed);
+}
+
+/* ---------- avatar (รูปโปรไฟล์ — ไม่มีรูป fallback เป็น emoji ตามเดิม) ---------- */
+
+function avatarHTML(uid, emoji, image, imgCls = "w-9 h-9", emojiCls = "") {
+  if (image) {
+    return `<span data-emoji="${esc(emoji || "🙂")}" data-emoji-cls="${esc(emojiCls)}">
+      <img src="/api/users/${uid}/avatar" class="${imgCls}" alt=""
+        onerror="avatarImgFallback(this)"></span>`;
+  }
+  return `<span class="${emojiCls}">${esc(emoji || "🙂")}</span>`;
+}
+
+/* รูปโหลดไม่สำเร็จ (ไฟล์หาย/404) → แทนด้วย emoji เดิมของผู้ใช้ */
+function avatarImgFallback(img) {
+  const wrap = img.parentElement;
+  if (!wrap) return;
+  wrap.innerHTML = `<span class="${wrap.dataset.emojiCls || ""}">${esc(wrap.dataset.emoji || "🙂")}</span>`;
+}
+
+function renderOwnAvatar() {
+  const uid = state.user?.id;
+  const p = state.profile;
+  $("#dash-avatar").innerHTML = avatarHTML(uid, p.avatar, p.avatar_image, "w-14 h-14 rounded-full");
+  $("#sidebar-avatar").innerHTML = avatarHTML(uid, p.avatar, p.avatar_image, "w-7 h-7 rounded-full");
+}
+
 function notifyBrowser(title, body) {
   try {
     if ("Notification" in window && Notification.permission === "granted") {
@@ -118,13 +190,15 @@ function applyAccent(name) {
 /* ---------- router ---------- */
 
 const VIEW_LOADERS = { dashboard: loadDashboard, finance: loadFinance, schedule: loadSchedule,
-  todo: loadTodo, portfolio: loadPortfolio, profile: loadProfileView, community: loadCommunity };
+  todo: loadTodo, portfolio: loadPortfolio, settings: loadSettings, community: loadCommunity };
 
 function showView(name) {
   $$(".view").forEach((v) => v.classList.remove("active"));
   $(`#view-${name}`).classList.add("active");
   $$(".nav-item[data-view]").forEach((b) =>
     b.classList.toggle("active", b.dataset.view === name));
+  // การ์ดชื่อผู้ใช้คือทางเข้าหน้าตั้งค่า — ไฮไลต์เมื่ออยู่หน้านั้น
+  $("#sidebar-user")?.classList.toggle("active", name === "settings");
   closeSidebar();
   if (VIEW_LOADERS[name]) VIEW_LOADERS[name]().catch((e) => toast(e.message, "info"));
 }
@@ -144,11 +218,12 @@ function closeSidebar() {
 
 function currentLang() { return CURRENT_LANG; }
 
-async function switchLang() {
-  const next = CURRENT_LANG === "th" ? "en" : "th";
+async function setAppLang(next) {
+  // เปลี่ยนภาษาทั้งแอป (ใช้จากหน้าตั้งค่า — หน้า login มีปุ่มของตัวเอง)
   setLang(next);
   setCookieLang(next);
   document.title = t("doc_title");
+  markLangPick(next);
   updateNotifUI();
   // บันทึกค่าต่อผู้ใช้ (ถ้าล็อกอินอยู่) และวาดมุมมองปัจจุบันใหม่
   try {
@@ -156,6 +231,7 @@ async function switchLang() {
       state.profile = await api("/api/profile", { method: "PUT", body: { lang: next } });
     }
   } catch { /* บันทึกไม่ได้ก็ยังใช้ cookie ต่อ */ }
+  toast(t("toast_lang_saved"), "success", 1500);
   const active = $$(".view").find((v) => v.classList.contains("active"));
   if (active) {
     const name = active.id.replace("view-", "");
@@ -169,7 +245,7 @@ async function switchLang() {
 
 async function loadDashboard() {
   const p = state.profile;
-  $("#dash-avatar").textContent = p.avatar || "🙂";
+  renderOwnAvatar();
   $("#dash-greeting").textContent = t("hello");
   $("#dash-name").textContent = p.profile_name || "…";
   document.title = t("doc_title");
@@ -203,11 +279,448 @@ async function loadDashboard() {
     $("#dash-next-event").classList.add("hidden");
   }
 
-  renderUpcoming($("#dash-upcoming"), events);
-  renderMiniTasks($("#dash-tasks"), tasks);
-  loadWeather();
-  loadMarket();
-  loadNews();
+  // เก็บข้อมูลล่าสุดไว้ให้วิดเจ็ต upcoming/tasks วาด แล้ววาดทุกวิดเจ็ตตาม layout ของผู้ใช้
+  state.dashTasks = tasks;
+  state.dashEvents = events;
+  renderDashWidgets();
+}
+
+/* ---------- วิดเจ็ตของฉัน (เพิ่ม/ลบ/ปรับขนาดการ์ดได้) ---------- */
+
+const WIDGET_TYPES = {
+  weather: {
+    titleKey: "weather_title", defSize: "m",
+    loadData: () => loadWeather(),
+    innerHTML: `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold" data-i18n="weather_title">🌤️ สภาพอากาศ</h2>
+        <span id="weather-source" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 opacity-70"></span>
+      </div>
+      <div class="flex items-center gap-6 flex-wrap">
+        <div id="weather-emoji" class="text-6xl">⛅</div>
+        <div>
+          <div class="text-4xl font-bold"><span id="weather-temp">--</span>°C</div>
+          <div id="weather-desc" class="opacity-70">…</div>
+          <div id="weather-city" class="text-sm opacity-50"></div>
+        </div>
+        <div class="text-sm space-y-1 opacity-80 ml-auto">
+          <div>🌡️ <span data-i18n="weather_feels">รู้สึกเหมือน</span> <b id="weather-feels">--</b>°C</div>
+          <div>💧 <span data-i18n="weather_humidity">ความชื้น</span> <b id="weather-humidity">--</b>%</div>
+          <div>💨 <span data-i18n="weather_wind">ลม</span> <b id="weather-wind">--</b> <span data-i18n="weather_wind_unit">กม./ชม.</span></div>
+          <div>🌧️ <span data-i18n="weather_rain">โอกาสฝน</span> <b id="weather-rain">--</b>%</div>
+        </div>
+      </div>`,
+  },
+  market: {
+    titleKey: "market_title", defSize: "s",
+    loadData: () => loadMarket(),
+    innerHTML: `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold" data-i18n="market_title">💹 อัตราแลกเปลี่ยน</h2>
+        <span id="market-source" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 opacity-70"></span>
+      </div>
+      <ul id="market-list" class="space-y-2 text-sm">…</ul>`,
+  },
+  news: {
+    titleKey: "news_title", defSize: "m",
+    loadData: () => loadNews(),
+    innerHTML: `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold" data-i18n="news_title">📰 ข่าวล่าสุด</h2>
+        <span id="news-source" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 opacity-70"></span>
+      </div>
+      <ul id="news-list" class="space-y-3 text-sm">…</ul>`,
+  },
+  upcoming: {
+    titleKey: "upcoming_title", defSize: "s",
+    loadData: () => renderUpcoming($("#dash-upcoming"), state.dashEvents || []),
+    innerHTML: `
+      <h2 class="font-semibold mb-3" data-i18n="upcoming_title">⏰ กิจกรรมที่กำลังจะมาถึง</h2>
+      <ul id="dash-upcoming" class="space-y-2 text-sm">…</ul>`,
+  },
+  tasks: {
+    titleKey: "dash_tasks_title", defSize: "s",
+    loadData: () => renderMiniTasks($("#dash-tasks"), state.dashTasks || []),
+    innerHTML: `
+      <h2 class="font-semibold mb-3" data-i18n="dash_tasks_title">✅ งานที่ต้องทำ</h2>
+      <ul id="dash-tasks" class="space-y-2 text-sm">…</ul>`,
+  },
+  links: {
+    titleKey: "dash_links_title", defSize: "l",
+    loadData: () => loadLinks(),
+    innerHTML: `
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold" data-i18n="dash_links_title">🔗 ลิงก์ของฉัน</h2>
+        <button id="links-edit" class="text-xs px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-700 hover:border-accent transition" data-i18n="dash_links_edit">✏️ แก้ไข</button>
+      </div>
+      <div id="dash-links" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2"></div>
+      <div id="dash-links-edit" class="hidden mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+        <form id="link-add-form" class="flex flex-wrap gap-2 items-center">
+          <input type="text" id="link-name" class="input flex-1 min-w-[10rem] text-sm" data-i18n-ph="dash_links_name_ph" placeholder="ชื่อ (เช่น Google News)" maxlength="60" />
+          <input type="text" id="link-url" class="input flex-[2] min-w-[14rem] text-sm" data-i18n-ph="dash_links_url_ph" placeholder="ลิงก์ (เช่น news.google.com)" maxlength="500" />
+          <button type="submit" class="btn-accent px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap" data-i18n="dash_links_add_btn">＋ เพิ่ม</button>
+        </form>
+        <div>
+          <div class="text-xs opacity-50 mb-1.5" data-i18n="dash_links_templates">เทมเพลตพร้อมใช้ — กดเพื่อเพิ่มทันที</div>
+          <div id="link-templates" class="flex flex-wrap gap-1.5"></div>
+        </div>
+      </div>`,
+  },
+};
+
+function widgetControlsHTML(w, first, last) {
+  const sizes = ["s", "m", "l"];
+  const cls = "text-xs px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700";
+  return `<div class="flex items-center gap-1.5 mb-3 pb-3 border-b border-slate-100 dark:border-slate-800 flex-wrap">
+    <button type="button" data-wup class="${cls} ${first ? "invisible" : "hover:border-accent"}" title="${esc(t("widget_move_up"))}">▲</button>
+    <button type="button" data-wdown class="${cls} ${last ? "invisible" : "hover:border-accent"}" title="${esc(t("widget_move_down"))}">▼</button>
+    <span class="text-[11px] opacity-50 mr-1">${esc(t("widget_size"))}</span>
+    ${sizes.map((sz) => `
+      <button type="button" data-wsize="${sz}" class="text-[11px] px-2 py-1 rounded-full border ${w.size === sz
+        ? "border-accent accent-text font-bold bg-white dark:bg-slate-900"
+        : "border-slate-200 dark:border-slate-700 opacity-70 hover:border-accent"}">${esc(t("widget_size_" + sz))}</button>`).join("")}
+    ${(w.widget_key === "custom" || w.widget_key === "feed") ? `<button type="button" data-wedit class="${cls} hover:border-accent">${esc(t("widget_edit_content"))}</button>` : ""}
+    <button type="button" data-wdel class="ml-auto text-[11px] px-2 py-1 rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300 hover:brightness-95">${esc(t("delete"))}</button>
+  </div>`;
+}
+
+function feedWidgetInnerHTML(w) {
+  return `<h2 class="font-semibold mb-2">📰 ${esc(w.custom_title)}</h2>
+    <div id="feed-body-${w.id}" class="space-y-1 text-sm">
+      <div class="text-xs opacity-40">${esc(t("widget_feed_loading"))}</div>
+    </div>`;
+}
+
+async function loadWidgetFeed(id) {
+  const bodyEl = $(`#feed-body-${id}`);
+  if (!bodyEl) return;
+  try {
+    const data = await api(`/api/widget-feed/${id}`);
+    bodyEl.innerHTML = data.items?.length
+      ? data.items.map((it) => `
+        <div class="border-b border-slate-100 dark:border-slate-700 py-1.5 last:border-0">
+          <a href="${esc(it.link)}" target="_blank" rel="noopener" class="hover:accent-text break-words">${esc(it.title)}</a>
+          ${it.published ? `<div class="text-[10px] opacity-50 mt-0.5">${esc(it.published.slice(0, 16).replace("T", " "))}</div>` : ""}
+        </div>`).join("")
+      : `<div class="text-xs opacity-40">${esc(t("widget_feed_empty"))}</div>`;
+  } catch (e) {
+    bodyEl.innerHTML = `<div class="text-xs text-rose-500">${esc(t("widget_feed_error"))}</div>`;
+  }
+}
+
+function customWidgetInnerHTML(w) {
+  const bodyHTML = w.custom_body
+    ? esc(w.custom_body)
+    : `<span class="opacity-40">${esc(t("widget_empty_body"))}</span>`;
+  return `<h2 class="font-semibold mb-2">📝 ${esc(w.custom_title)}</h2>
+    <div class="text-sm whitespace-pre-wrap">${bodyHTML}</div>`;
+}
+
+function customWidgetEditHTML(w) {
+  const isFeed = w.widget_key === "feed";
+  return `<h2 class="font-semibold mb-2">${isFeed ? "📰" : "📝"} ${esc(t("widget_edit_content"))}</h2>
+    <input type="text" id="widget-edit-title" class="input text-sm mb-2" value="${esc(w.custom_title)}" maxlength="60" />
+    <label class="text-xs opacity-50 mb-1 block">${isFeed ? esc(t("widget_feed_url_label")) : esc(t("attach_section"))}</label>
+    <textarea id="widget-edit-body" rows="${isFeed ? 2 : 5}" class="input text-sm mb-2" maxlength="${isFeed ? 500 : 2000}">${esc(w.custom_body)}</textarea>
+    <div class="flex gap-2">
+      <button type="button" data-wsave class="btn-accent px-3 py-1.5 rounded-xl text-sm font-semibold">${esc(t("btn_save_changes"))}</button>
+      <button type="button" data-wcancel class="px-3 py-1.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700">${esc(t("cancel"))}</button>
+    </div>`;
+}
+
+async function renderDashWidgets() {
+  try {
+    state.dashWidgets = await api("/api/dashboard/widgets");
+  } catch {
+    state.dashWidgets = [];
+  }
+  const el = $("#dash-widgets");
+  const present = new Set(state.dashWidgets.map((w) => w.widget_key));
+  const editing = state.editingWidgetId;
+
+  el.innerHTML = state.dashWidgets.length
+    ? state.dashWidgets.map((w, idx) => {
+        const isCustom = w.widget_key === "custom";
+        const isFeed = w.widget_key === "feed";
+        let inner;
+        if (isFeed) {
+          inner = editing === w.id ? customWidgetEditHTML(w) : feedWidgetInnerHTML(w);
+        } else if (isCustom) {
+          inner = editing === w.id ? customWidgetEditHTML(w) : customWidgetInnerHTML(w);
+        } else {
+          inner = WIDGET_TYPES[w.widget_key]?.innerHTML || "";
+        }
+        const span = w.size === "l" ? "lg:col-span-3" : w.size === "m" ? "lg:col-span-2" : "lg:col-span-1";
+        const ctrl = state.dashWidgetsEdit
+          ? widgetControlsHTML(w, idx === 0, idx === state.dashWidgets.length - 1)
+          : "";
+        const drag = state.dashWidgetsEdit && editing !== w.id ? " draggable=\"true\"" : "";
+        return `<div class="dash-widget bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 ${span}" data-wid="${w.id}"${drag}>${ctrl}${inner}</div>`;
+      }).join("")
+    : `<div class="col-span-full bg-white dark:bg-slate-900 rounded-2xl p-6 text-center opacity-50 border border-dashed border-slate-300 dark:border-slate-700 text-sm">${esc(t("widget_empty"))}</div>`;
+
+  // แผงเพิ่มวิดเจ็ต — ชนิด fixed ที่ยังไม่ได้ใส่ (โน้ตทำเองใช้ฟอร์ม "สร้างวิดเจ็ตใหม่" แยก)
+  const missing = Object.keys(WIDGET_TYPES).filter((k) => !present.has(k));
+  $("#widget-add-chips").innerHTML = missing.map((k) =>
+    `<button type="button" data-wadd="${k}" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border border-slate-200 dark:border-slate-700 hover:border-accent hover:brightness-95 transition">${esc(t(WIDGET_TYPES[k].titleKey))}</button>`).join("");
+  $("#widgets-add").classList.toggle("hidden", !state.dashWidgetsEdit);
+
+  // โหลดข้อมูลเฉพาะวิดเจ็ต fixed + feed ที่แสดงอยู่
+  for (const w of state.dashWidgets) {
+    if (w.widget_key === "feed") loadWidgetFeed(w.id);
+    else WIDGET_TYPES[w.widget_key]?.loadData?.();
+  }
+
+  // wiring ปุ่มจัดการ (เลื่อนลำดับ / resize / แก้โน้ต / ลบ / เพิ่ม)
+  $$("#dash-widgets [data-wup]").forEach((b) =>
+    b.addEventListener("click", () =>
+      moveWidget(Number(b.closest("[data-wid]").dataset.wid), -1)));
+  $$("#dash-widgets [data-wdown]").forEach((b) =>
+    b.addEventListener("click", () =>
+      moveWidget(Number(b.closest("[data-wid]").dataset.wid), 1)));
+  $$("#dash-widgets [data-wsize]").forEach((b) =>
+    b.addEventListener("click", () =>
+      resizeWidget(Number(b.closest("[data-wid]").dataset.wid), b.dataset.wsize)));
+  $$("#dash-widgets [data-wedit]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.editingWidgetId = Number(b.closest("[data-wid]").dataset.wid);
+      renderDashWidgets();
+    }));
+  $$("#dash-widgets [data-wsave]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const card = b.closest("[data-wid]");
+      try {
+        await api(`/api/dashboard/widgets/${card.dataset.wid}`, { method: "PUT", body: {
+          custom_title: $("#widget-edit-title").value,
+          custom_body: $("#widget-edit-body").value,
+        }});
+        state.editingWidgetId = null;
+        toast(t("toast_saved_short"), "success", 1500);
+        renderDashWidgets();
+      } catch (e) { toast(e.message, "info"); }
+    }));
+  $$("#dash-widgets [data-wcancel]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.editingWidgetId = null;
+      renderDashWidgets();
+    }));
+  $$("#dash-widgets [data-wdel]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!(await confirmDialog(t("confirm_del_widget")))) return;
+      await removeWidget(Number(b.closest("[data-wid]").dataset.wid));
+    }));
+  $$("#widget-add-chips [data-wadd]").forEach((b) =>
+    b.addEventListener("click", () => addWidget(b.dataset.wadd)));
+
+  wireWidgetDragDrop(el);
+}
+
+function wireWidgetDragDrop(el) {
+  if (!state.dashWidgetsEdit) return;
+  Array.from(el.children).forEach((card) => {
+    if (!card.dataset.wid) return;
+    card.addEventListener("dragstart", (e) => {
+      state.draggingWidgetId = Number(card.dataset.wid);
+      card.classList.add("dragging");
+      try {
+        e.dataTransfer.setData("text/plain", card.dataset.wid);
+        e.dataTransfer.effectAllowed = "move";
+      } catch { /* เบราว์เซอร์บางตัวบล็อก dataTransfer */ }
+    });
+    card.addEventListener("dragend", () => {
+      state.draggingWidgetId = null;
+      card.classList.remove("dragging");
+      $$("#dash-widgets .drop-target").forEach((c) => c.classList.remove("drop-target"));
+    });
+    card.addEventListener("dragover", (e) => {
+      if (state.draggingWidgetId === null || Number(card.dataset.wid) === state.draggingWidgetId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      card.classList.add("drop-target");
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("drop-target"));
+    card.addEventListener("drop", (e) => {
+      e.preventDefault();
+      card.classList.remove("drop-target");
+      const dragged = state.draggingWidgetId;
+      const target = Number(card.dataset.wid);
+      if (!dragged || dragged === target) return;
+      const ids = state.dashWidgets.map((w) => w.id);
+      ids.splice(ids.indexOf(dragged), 1);
+      ids.splice(ids.indexOf(target), 0, dragged); // วางก่อนการ์ดปลายทาง
+      reorderWidgets(ids);
+    });
+  });
+}
+
+function toggleDashWidgetsEdit() {
+  state.dashWidgetsEdit = !state.dashWidgetsEdit;
+  state.editingWidgetId = null;
+  const btn = $("#widgets-edit");
+  btn.dataset.i18n = state.dashWidgetsEdit ? "widget_done" : "widget_manage";
+  btn.textContent = t(btn.dataset.i18n);
+  renderDashWidgets();
+}
+
+async function reorderWidgets(ids) {
+  try {
+    const rows = await api("/api/dashboard/widgets/reorder", { method: "PUT", body: { order: ids } });
+    state.dashWidgets = rows;
+    renderDashWidgets();
+  } catch (e) { toast(e.message, "info"); }
+}
+
+function moveWidget(id, dir) {
+  const ids = state.dashWidgets.map((w) => w.id);
+  const i = ids.indexOf(id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  reorderWidgets(ids);
+}
+
+async function resizeWidget(id, size) {
+  try {
+    const saved = await api(`/api/dashboard/widgets/${id}`, { method: "PUT", body: { size } });
+    state.dashWidgets = state.dashWidgets.map((w) => (w.id === id ? saved : w));
+    renderDashWidgets();
+  } catch (e) { toast(e.message, "info"); }
+}
+
+async function addWidget(key) {
+  try {
+    const saved = await api("/api/dashboard/widgets", { method: "POST", body: { widget_key: key } });
+    state.dashWidgets.push(saved);
+    renderDashWidgets();
+    toast(t("toast_widget_added"), "success", 1500);
+  } catch (e) { toast(e.message, "info"); }
+}
+
+async function removeWidget(id) {
+  try {
+    await api(`/api/dashboard/widgets/${id}`, { method: "DELETE" });
+    state.dashWidgets = state.dashWidgets.filter((w) => w.id !== id);
+    toast(t("toast_widget_deleted"), "success", 1500);
+    renderDashWidgets();
+  } catch (e) { toast(e.message, "info"); }
+}
+
+/* ---------- ลิงก์ของฉัน (แดชบอร์ด — เพิ่ม/ลบเองได้) ---------- */
+
+function linkIcon(url) {
+  // ไอคอนจากไฟล์ local เฉพาะเทมเพลตที่รู้จัก — ลิงก์อื่นใช้ emoji 🌐 (ไม่เรียกภายนอก)
+  const tp = LINK_TEMPLATES.find((t) => t.url === url);
+  return tp ? tp.icon : "";
+}
+
+async function loadLinks() {
+  try {
+    state.dashLinks = await api("/api/dashboard/links");
+  } catch {
+    state.dashLinks = [];
+  }
+  renderDashLinks();
+}
+
+function renderDashLinks() {
+  const el = $("#dash-links");
+  const links = state.dashLinks;
+
+  // ปุ่มแก้ไขลิงก์ + ฟอร์มเพิ่ม — ผูกที่นี่เพราะการ์ด render แบบไดนามิก (หลัง wire())
+  // ใช้ flag กันผูกซ้ำ: renderDashLinks ถูกเรียกบ่อยแต่ element อาจยังเป็น instance เดิม
+  const editBtn = $("#links-edit");
+  if (editBtn && !editBtn.dataset.wired) {
+    editBtn.dataset.wired = "1";
+    editBtn.addEventListener("click", toggleDashLinksEdit);
+  }
+  const addForm = $("#link-add-form");
+  if (addForm && !addForm.dataset.wired) {
+    addForm.dataset.wired = "1";
+    addForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("#link-name").value.trim();
+      const url = $("#link-url").value.trim();
+      if (!name || !url) return;
+      await addLink({ name, url });
+      $("#link-name").value = "";
+      $("#link-url").value = "";
+      $("#link-name").focus();
+    });
+  }
+
+  if (!links.length) {
+    el.innerHTML = `<div class="col-span-full text-sm opacity-50 py-3 text-center">${esc(t("dash_links_empty"))}</div>`;
+    renderLinkTemplates();
+    return;
+  }
+  el.innerHTML = links.map((l) => {
+    const fav = linkIcon(l.url);
+    const icon = fav
+      ? `<img src="${fav}" class="w-5 h-5 rounded shrink-0" alt="" onerror="this.outerHTML='<span>🌐</span>'" />`
+      : `<span class="shrink-0">🌐</span>`;
+    const chipInner = `${icon}
+        <span class="flex-1 min-w-0 truncate text-sm font-medium">${esc(l.name)}</span>`;
+    if (state.dashLinksEdit) {
+      return `<div class="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700">
+        ${chipInner}
+        <button type="button" data-del-link="${l.id}" class="opacity-40 hover:opacity-100 hover:text-rose-500 shrink-0" title="${esc(t("delete"))}">✕</button>
+      </div>`;
+    }
+    return `<a href="${esc(l.url)}" target="_blank" rel="noopener"
+      class="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-transparent hover:border-accent hover:brightness-95 transition no-underline text-slate-700 dark:text-slate-200">
+      ${chipInner}
+    </a>`;
+  }).join("");
+
+  Array.from(el.querySelectorAll("[data-del-link]")).forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      try {
+        await api(`/api/dashboard/links/${btn.dataset.delLink}`, { method: "DELETE" });
+        state.dashLinks = state.dashLinks.filter((l) => l.id !== Number(btn.dataset.delLink));
+        toast(t("toast_link_deleted"), "success", 1500);
+        renderDashLinks();
+      } catch (e) { toast(e.message, "info"); }
+    }));
+
+  renderLinkTemplates();
+}
+
+function renderLinkTemplates() {
+  const el = $("#link-templates");
+  if (!el) return;
+  el.innerHTML = LINK_TEMPLATES.map((tp, i) => {
+    const dup = state.dashLinks.some((l) => l.url === tp.url);
+    return `<button type="button" data-tpl="${i}" ${dup ? "disabled" : ""}
+      class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs border ${dup
+        ? "border-slate-100 dark:border-slate-800 opacity-30 cursor-not-allowed"
+        : "border-slate-200 dark:border-slate-700 hover:border-accent hover:brightness-95 transition"}">
+      <img src="${linkIcon(tp.url)}" class="w-3.5 h-3.5 rounded" alt="" onerror="this.outerHTML='<span>🌐</span>'" />
+      ${esc(tp.name)}
+    </button>`;
+  }).join("");
+  Array.from(el.querySelectorAll("[data-tpl]")).forEach((btn) =>
+    btn.addEventListener("click", () => addLink(LINK_TEMPLATES[Number(btn.dataset.tpl)])));
+}
+
+async function addLink({ name, url }) {
+  if (state.dashLinks.length >= 12) {
+    return toast(t("dash_links_max_fmt", { n: 12 }), "info");
+  }
+  try {
+    const saved = await api("/api/dashboard/links", { method: "POST", body: { name, url } });
+    state.dashLinks.push(saved);
+    renderDashLinks();
+    toast(t("toast_link_added"), "success", 1500);
+  } catch (e) { toast(e.message, "info"); }
+}
+
+function toggleDashLinksEdit() {
+  state.dashLinksEdit = !state.dashLinksEdit;
+  const btn = $("#links-edit");
+  btn.dataset.i18n = state.dashLinksEdit ? "dash_links_done" : "dash_links_edit";
+  btn.textContent = t(btn.dataset.i18n);
+  $("#dash-links-edit").classList.toggle("hidden", !state.dashLinksEdit);
+  renderDashLinks();
 }
 
 function renderUpcoming(el, events) {
@@ -294,13 +807,20 @@ async function loadNews() {
 ============================================================ */
 
 async function loadFinance() {
-  if (!$("#fin-month").value) $("#fin-month").value = todayStr().slice(0, 7);
   if (!$("#tx-date").value) $("#tx-date").value = todayStr();
-  const month = $("#fin-month").value;
+  const yearMode = state.finMode === "year";
+  let qs;
+  if (yearMode) {
+    if (!$("#fin-year").value) $("#fin-year").value = todayStr().slice(0, 4);
+    qs = `year=${$("#fin-year").value}`;
+  } else {
+    if (!$("#fin-month").value) $("#fin-month").value = todayStr().slice(0, 7);
+    qs = `month=${$("#fin-month").value}`;
+  }
 
   const [summary, txs] = await Promise.all([
-    api(`/api/finance/summary?month=${month}`),
-    api(`/api/transactions?month=${month}`),
+    api(`/api/finance/summary?${qs}`),
+    api(`/api/transactions?${qs}`),
   ]);
 
   $("#fin-income").textContent = fmtMoney(summary.income);
@@ -308,9 +828,33 @@ async function loadFinance() {
   $("#fin-balance").textContent = fmtMoney(summary.balance);
   $("#fin-total").textContent = fmtMoney(summary.total_balance);
 
+  // ป้ายการ์ดสรุป: เดือนนี้ / ปีนี้ (สลับผ่าน dataset.i18n ให้สอดคล้องกับ applyI18n)
+  [["fin-income-label", "fin_income"], ["fin-expense-label", "fin_expense"], ["fin-saved-label", "fin_saved"]]
+    .forEach(([id, key]) => {
+      const el = $(`#${id}`);
+      el.dataset.i18n = yearMode ? `${key}_year` : key; // โหมดเดือนใช้ key ฐาน (…เดือนนี้)
+      el.textContent = t(el.dataset.i18n);
+    });
+  const chartTitle = $("#chart-month-title");
+  chartTitle.dataset.i18n = yearMode ? "chart_month_title_year" : "chart_month_title";
+  chartTitle.textContent = t(chartTitle.dataset.i18n);
+
   populateCategories(summary.categories);
   renderTransactions(txs);
   renderCharts(summary);
+}
+
+function setFinanceMode(mode) {
+  state.finMode = mode;
+  $$("#fin-mode [data-mode]").forEach((b) => {
+    const active = b.dataset.mode === mode;
+    b.className = `px-4 py-1.5 rounded-full border-2 text-sm ${active
+      ? "border-accent accent-text font-semibold bg-white dark:bg-slate-900"
+      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70"}`;
+  });
+  $("#fin-month").classList.toggle("hidden", mode !== "month");
+  $("#fin-year").classList.toggle("hidden", mode !== "year");
+  loadFinance();
 }
 
 function populateCategories(cats) {
@@ -343,13 +887,13 @@ function setTxType(type) {
   on(expenseBtn, type === "expense");
   on(incomeBtn, type === "income");
   // ขอหมวดหมู่ใหม่ตามประเภท
-  if ($("#fin-month").value) loadFinance().catch(() => {});
+  loadFinance().catch(() => {});
 }
 
 function renderTransactions(txs) {
   const tbody = $("#tx-list");
   if (!txs.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center opacity-50">${esc(t("empty_tx"))}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center opacity-50">${esc(t(state.finMode === "year" ? "empty_tx_year" : "empty_tx"))}</td></tr>`;
     return;
   }
   tbody.innerHTML = txs.map((x) => {
@@ -373,7 +917,7 @@ function renderTransactions(txs) {
   }).join("");
   $$("#tx-list [data-del]").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!confirm(t("confirm_del_tx"))) return;
+      if (!(await confirmDialog(t("confirm_del_tx")))) return;
       try {
         await api(`/api/transactions/${btn.dataset.del}`, { method: "DELETE" });
         toast(t("toast_deleted"), "success");
@@ -467,7 +1011,29 @@ function weekStartDate(offset) {
   return d;
 }
 
+function dsOf(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 async function loadSchedule() {
+  if (state.schedMode === "month") await loadScheduleMonth();
+  else await loadScheduleWeek();
+
+  // รายการกิจกรรมที่กำลังจะมาถึง (7 วันข้างหน้า) — แสดงทั้งสองโหมด
+  const upcoming = await api(`/api/events?from=${todayStr()}`);
+  const limit = new Date(); limit.setDate(limit.getDate() + 7);
+  renderUpcomingList($("#schedule-upcoming"), upcoming.filter((e) => e.date <= dsOf(limit)));
+}
+
+function ensureMonthCursor() {
+  if (!state.monthCursor) state.monthCursor = dsOf(new Date()).slice(0, 7);
+}
+
+async function loadScheduleWeek() {
+  $("#month-pick").classList.add("hidden");
+  $("#week-grid").classList.remove("hidden");
+  $("#month-grid").classList.add("hidden");
+
   const start = weekStartDate(state.weekOffset);
   const end = new Date(start);
   end.setDate(end.getDate() + 6);
@@ -475,9 +1041,7 @@ async function loadSchedule() {
   $("#week-label").textContent =
     `${fmtDate(start, { day: "numeric", month: "short" })} – ${fmtDate(end, { day: "numeric", month: "short", year: "numeric" })}`;
 
-  const from = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`;
-  const to = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
-  const events = await api(`/api/events?from=${from}&to=${to}`);
+  const events = await api(`/api/events?from=${dsOf(start)}&to=${dsOf(end)}`);
 
   const grid = $("#week-grid");
   const today = todayStr();
@@ -485,7 +1049,7 @@ async function loadSchedule() {
   for (let i = 0; i < 7; i++) {
     const d = new Date(start);
     d.setDate(d.getDate() + i);
-    const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const ds = dsOf(d);
     const dayEvents = events.filter((e) => e.date === ds);
     const isToday = ds === today;
 
@@ -523,12 +1087,101 @@ async function loadSchedule() {
     col.addEventListener("click", () => openEventModal(null, ds));
     grid.appendChild(col);
   }
+}
 
-  // รายการกิจกรรมที่กำลังจะมาถึง (7 วันข้างหน้า)
-  const upcoming = await api(`/api/events?from=${todayStr()}`);
-  const limit = new Date(); limit.setDate(limit.getDate() + 7);
-  const limitStr = `${limit.getFullYear()}-${String(limit.getMonth() + 1).padStart(2, "0")}-${String(limit.getDate()).padStart(2, "0")}`;
-  renderUpcomingList($("#schedule-upcoming"), upcoming.filter((e) => e.date <= limitStr));
+/* ---------- โหมดเดือน: ปฏิทิน 6 แถว × 7 คอลัมน์ (จันทร์–อาทิตย์) ---------- */
+
+async function loadScheduleMonth() {
+  ensureMonthCursor();
+  $("#week-grid").classList.add("hidden");
+  $("#month-grid").classList.remove("hidden");
+  $("#month-pick").classList.remove("hidden");
+  $("#month-pick").value = state.monthCursor;
+
+  const first = new Date(`${state.monthCursor}-01T00:00:00`);
+  const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  $("#week-label").textContent = fmtDate(first, { month: "long", year: "numeric" });
+
+  const events = await api(`/api/events?from=${state.monthCursor}-01&to=${state.monthCursor}-${String(lastDay).padStart(2, "0")}`);
+
+  // เริ่มกริดจากวันจันทร์ของสัปดาห์ที่มีวันแรกของเดือน (6 แถว × 7 วัน)
+  const gridStart = new Date(first);
+  gridStart.setDate(gridStart.getDate() - ((gridStart.getDay() + 6) % 7));
+  const today = todayStr();
+
+  let html = `<div class="grid grid-cols-7 gap-1 mb-1">`;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(gridStart);
+    d.setDate(d.getDate() + i);
+    html += `<div class="text-center text-xs opacity-60 py-1">${fmtDate(d, { weekday: "short" })}</div>`;
+  }
+  html += `</div><div class="grid grid-cols-7 gap-1">`;
+
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(gridStart);
+    d.setDate(d.getDate() + i);
+    const ds = dsOf(d);
+    const inMonth = d.getMonth() === first.getMonth();
+    const isToday = ds === today;
+    const dayEvents = events.filter((e) => e.date === ds);
+
+    const cellCls = isToday
+      ? "border-accent accent-bg-soft bg-white dark:bg-slate-900"
+      : inMonth
+        ? "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700"
+        : "border-slate-100 dark:border-slate-800/50 bg-slate-50 dark:bg-slate-900/40 opacity-50";
+    html += `<div data-mday="${ds}" class="rounded-xl p-1.5 border min-h-[5rem] cursor-pointer transition ${cellCls}">
+      <div class="text-xs font-semibold mb-1 ${isToday ? "accent-text" : ""}">${d.getDate()}</div>
+      <div class="space-y-1">
+        ${dayEvents.slice(0, 3).map((e) => {
+          const cat = CAT_KEYS[e.category] || CAT_KEYS.general;
+          return `<button data-mev="${e.id}" class="w-full text-left text-[10px] leading-tight rounded px-1 py-0.5 hover:brightness-95 transition overflow-hidden whitespace-nowrap"
+            style="background:${cat.color}1f;border-left:2px solid ${cat.color}"
+            title="${esc(e.title)}">${e.start_time ? `<span class="opacity-60">${esc(e.start_time)}</span> ` : ""}${esc(e.title)}</button>`;
+        }).join("")}
+        ${dayEvents.length > 3 ? `<div class="text-[10px] opacity-50 px-1">${esc(t("more_fmt", { n: dayEvents.length - 3 }))}</div>` : ""}
+        ${!dayEvents.length && inMonth ? `<div class="text-[10px] opacity-25 px-1">${esc(t("empty_day"))}</div>` : ""}
+      </div>
+    </div>`;
+  }
+  html += `</div>`;
+  $("#month-grid").innerHTML = html;
+
+  // คลิกกิจกรรม → แก้ไข / คลิกช่องวัน → เพิ่มกิจกรรมวันนั้น
+  $$("#month-grid [data-mev]").forEach((btn) =>
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openEventModal(events.find((x) => x.id === Number(btn.dataset.mev)));
+    }));
+  $$("#month-grid [data-mday]").forEach((cell) =>
+    cell.addEventListener("click", () => openEventModal(null, cell.dataset.mday)));
+}
+
+function setSchedMode(mode) {
+  state.schedMode = mode;
+  $$("#sched-mode [data-mode]").forEach((b) => {
+    const active = b.dataset.mode === mode;
+    b.className = `px-4 py-1.5 rounded-full border-2 text-sm ${active
+      ? "border-accent accent-text font-semibold bg-white dark:bg-slate-900"
+      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70"}`;
+  });
+  const todayBtn = $("#week-today");
+  todayBtn.dataset.i18n = mode === "month" ? "month_this" : "week_this";
+  todayBtn.textContent = t(todayBtn.dataset.i18n);
+  if (mode === "month") {
+    ensureMonthCursor();
+    $("#month-pick").value = state.monthCursor;
+  }
+  loadSchedule();
+}
+
+function shiftMonthCursor(delta) {
+  ensureMonthCursor();
+  const [y, m] = state.monthCursor.split("-").map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  state.monthCursor = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  $("#month-pick").value = state.monthCursor;
+  loadSchedule();
 }
 
 function renderUpcomingList(el, events) {
@@ -547,7 +1200,7 @@ function renderUpcomingList(el, events) {
   }).join("");
   $$("#schedule-upcoming [data-del-ev]").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!confirm(t("confirm_del_ev"))) return;
+      if (!(await confirmDialog(t("confirm_del_ev")))) return;
       try {
         await api(`/api/events/${btn.dataset.delEv}`, { method: "DELETE" });
         toast(t("toast_ev_deleted"), "success");
@@ -575,6 +1228,77 @@ function openEventModal(event = null, presetDate = null) {
 
 function closeEventModal() {
   $("#modal-overlay").classList.remove("open");
+}
+
+/* ============================================================
+   ไฟล์แนบ (ใช้ร่วมงานส่วนตัวและงานกลุ่ม)
+============================================================ */
+
+function fmtBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function attachmentRow(a) {
+  const view = `/api/attachments/${a.id}/download`;
+  const mine = a.user_id === state.user?.id;
+  return `<li class="flex items-center gap-2 text-sm bg-slate-50 dark:bg-slate-800/60 rounded-lg px-2 py-1.5">
+    ${a.is_image ? `<img src="${view}" class="w-8 h-8 rounded object-cover shrink-0" alt="" onerror="this.outerHTML='<span>📄</span>'" />` : `<span class="shrink-0">📄</span>`}
+    <a href="${view}" target="_blank" rel="noopener" class="flex-1 min-w-0 truncate hover:underline">${esc(a.original_name)}</a>
+    <span class="text-xs opacity-50 whitespace-nowrap">${fmtBytes(a.size)}</span>
+    <a href="${view}?dl=1" class="opacity-50 hover:opacity-100 shrink-0" title="⬇">⬇</a>
+    ${mine ? `<button type="button" data-del-att="${a.id}" class="opacity-40 hover:opacity-100 hover:text-rose-500 shrink-0" title="${esc(t("delete"))}">✕</button>` : ""}
+  </li>`;
+}
+
+function pendingFileRow(file, idx) {
+  return `<li class="flex items-center gap-2 text-sm accent-bg-soft accent-text rounded-lg px-2 py-1.5">
+    <span class="shrink-0">📎</span>
+    <span class="flex-1 min-w-0 truncate">${esc(file.name)}</span>
+    <span class="text-xs opacity-50 whitespace-nowrap">${fmtBytes(file.size)}</span>
+    <button type="button" data-del-pending="${idx}" class="opacity-40 hover:opacity-100 hover:text-rose-500 shrink-0" title="${esc(t("delete"))}">✕</button>
+  </li>`;
+}
+
+/** วาดรายการไฟล์แนบในช่องแก้ไข — onChange(deletedId) จะถูกเรียกเมื่อรายการเปลี่ยน
+ *  (deletedId = id ไฟล์แนบเดิมที่ลบแล้ว, null = เปลี่ยนที่คิวไฟล์ใหม่) */
+function renderAttachmentList(listEl, existing, pending, onChange) {
+  const rows = [
+    ...(existing || []).map(attachmentRow),
+    ...(pending || []).map(pendingFileRow),
+  ];
+  listEl.innerHTML = rows.length
+    ? rows.join("")
+    : `<li class="text-xs opacity-40">${esc(t("attach_none"))}</li>`;
+
+  Array.from(listEl.querySelectorAll("[data-del-att]")).forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      if (!(await confirmDialog(t("confirm_del_attach")))) return;
+      try {
+        await api(`/api/attachments/${btn.dataset.delAtt}`, { method: "DELETE" });
+        onChange(Number(btn.dataset.delAtt));
+      } catch (e) { toast(e.message, "info"); }
+    }));
+  Array.from(listEl.querySelectorAll("[data-del-pending]")).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      pending.splice(Number(btn.dataset.delPending), 1);
+      onChange(null);
+    }));
+}
+
+/** อัปโหลดไฟล์ที่คิวไว้ทีละไฟล์ (ไฟล์ที่พลาดจะแจ้ง toast แต่ไม่ทำให้งานเสียหาย) */
+async function uploadFiles(path, files) {
+  for (const f of files) {
+    const fd = new FormData();
+    fd.append("file", f, f.name);
+    try {
+      await api(path, { method: "POST", body: fd });
+    } catch (e) {
+      toast(t("toast_upload_fail_fmt", { name: f.name, err: e.message }), "info");
+    }
+  }
 }
 
 /* ============================================================
@@ -606,6 +1330,10 @@ async function loadTodo() {
       ? `<span class="text-xs px-2 py-0.5 rounded-full ${overdue ? "bg-rose-100 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300 font-semibold" : "bg-slate-100 dark:bg-slate-800 opacity-70"}">
            ${esc(overdue ? t("overdue_prefix") : t("due_prefix"))}${x.due_date}</span>`
       : "";
+    const attachBadge = x.attachments?.length
+      ? `<button type="button" data-edit-task="${x.id}" class="text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:opacity-80 transition" title="${esc(t("attach_section"))}">
+           ${esc(t("attach_count_fmt", { n: x.attachments.length }))}</button>`
+      : "";
     return `<li class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800 flex items-center gap-3">
       <input type="checkbox" data-toggle="${x.id}" ${x.done ? "checked" : ""} class="w-5 h-5 shrink-0 cursor-pointer" style="accent-color: var(--accent)" />
       <div class="flex-1 min-w-0">
@@ -613,8 +1341,14 @@ async function loadTodo() {
         <div class="flex gap-2 mt-1 flex-wrap items-center">
           <span class="text-xs px-2 py-0.5 rounded-full font-semibold ${p.cls}">${p.dot} ${esc(t(p.labelKey))}</span>
           ${dueBadge}
+          ${attachBadge}
+        </div>
+        <div class="text-[11px] opacity-50 mt-1 leading-tight">
+          ${esc(t("gtask_created_by", { name: x.created_by_name || "—" }))}
+          · ${esc(t("gtask_updated_by", { name: x.updated_by_name || "—" }))}
         </div>
       </div>
+      <button data-edit-task="${x.id}" class="opacity-40 hover:opacity-100 hover:accent-text shrink-0" title="${esc(t("btn_edit"))}">✏️</button>
       <button data-del-task="${x.id}" class="opacity-40 hover:opacity-100 hover:text-rose-500 shrink-0" title="${esc(t("delete"))}">🗑</button>
     </li>`;
   }).join("");
@@ -629,13 +1363,66 @@ async function loadTodo() {
     }));
   $$("#task-list [data-del-task]").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!confirm(t("confirm_del_task"))) return;
+      if (!(await confirmDialog(t("confirm_del_task")))) return;
       try {
         await api(`/api/tasks/${btn.dataset.delTask}`, { method: "DELETE" });
         toast(t("toast_task_deleted"), "success");
+        if (Number($("#task-id").value) === Number(btn.dataset.delTask)) resetTaskForm();
         loadTodo();
       } catch (e) { toast(e.message, "info"); }
     }));
+  $$("#task-list [data-edit-task]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const task = tasks.find((x) => x.id === Number(btn.dataset.editTask));
+      if (task) beginTaskEdit(task);
+    }));
+}
+
+/* ---------- โหมดแก้ไขงานส่วนตัว (ใช้ฟอร์มเดิม) ---------- */
+
+function renderTaskAttachmentsUI() {
+  renderAttachmentList($("#task-attachments"),
+    state.editTaskAttachments, state.pendingTaskFiles, (deletedId) => {
+      if (deletedId) {
+        state.editTaskAttachments = state.editTaskAttachments.filter((a) => a.id !== deletedId);
+      }
+      renderTaskAttachmentsUI();
+    });
+}
+
+function beginTaskEdit(task) {
+  $("#task-id").value = task.id;
+  $("#task-title").value = task.title;
+  $("#task-priority").value = task.priority || "medium";
+  $("#task-due").value = task.due_date || "";
+  state.pendingTaskFiles = [];
+  state.editTaskAttachments = [...(task.attachments || [])];
+  $("#task-form-label").dataset.i18n = "task_editing";
+  $("#task-form-label").textContent = t("task_editing");
+  $("#task-submit").dataset.i18n = "btn_save_changes";
+  $("#task-submit").textContent = t("btn_save_changes");
+  $("#task-cancel").classList.remove("hidden");
+  $("#task-attach-row").classList.remove("hidden");
+  renderTaskAttachmentsUI();
+  $("#task-title").focus();
+  $("#task-form").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function resetTaskForm() {
+  $("#task-id").value = "";
+  $("#task-title").value = "";
+  $("#task-priority").value = "medium";
+  $("#task-due").value = "";
+  $("#task-files").value = "";
+  state.pendingTaskFiles = [];
+  state.editTaskAttachments = [];
+  $("#task-form-label").dataset.i18n = "task_new";
+  $("#task-form-label").textContent = t("task_new");
+  $("#task-submit").dataset.i18n = "btn_add_task";
+  $("#task-submit").textContent = t("btn_add_task");
+  $("#task-cancel").classList.add("hidden");
+  $("#task-attach-row").classList.add("hidden");
+  $("#task-attachments").innerHTML = "";
 }
 
 function setTaskFilter(f) {
@@ -727,7 +1514,7 @@ function renderPfItems(items) {
     }));
   $$("#pf-items [data-del-pf]").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!confirm(t("confirm_del_pf"))) return;
+      if (!(await confirmDialog(t("confirm_del_pf")))) return;
       try {
         await api(`/api/portfolio/items/${btn.dataset.delPf}`, { method: "DELETE" });
         toast(t("toast_pf_deleted"), "success");
@@ -740,7 +1527,7 @@ function renderPfItems(items) {
    โปรไฟล์
 ============================================================ */
 
-async function loadProfileView() {
+async function loadSettings() {
   const p = state.profile;
   // ข้อมูลบัญชี (จากระบบสมาชิก — อ่านอย่างเดียว)
   $("#acc-username").textContent = state.user?.username || "—";
@@ -754,6 +1541,68 @@ async function loadProfileView() {
   $("#pf-interests").value = p.interests || "";
   markThemePick(p.theme || "light");
   markAccent(p.accent || "indigo");
+  markLangPick(CURRENT_LANG);
+  updateNotifUI();
+  renderAvatarPreview();
+  renderBlocklist();
+  setSettingsTab(state.settingsTab || "profile");
+}
+
+/* ---------- บัญชีดำ (แท็บจัดการในหน้าตั้งค่า) ---------- */
+
+async function renderBlocklist() {
+  try {
+    state.blockedUsers = await api("/api/blocks");
+  } catch {
+    state.blockedUsers = [];
+  }
+  const el = $("#blocklist-list");
+  el.innerHTML = state.blockedUsers.length
+    ? state.blockedUsers.map((u) => `
+      <li class="flex items-center gap-3 py-2 border-b border-slate-100 dark:border-slate-800 last:border-0">
+        ${avatarHTML(u.id, u.avatar, u.avatar_image, "w-9 h-9 rounded-full", "text-2xl opacity-70")}
+        <span class="flex-1 min-w-0 truncate text-sm">${esc(u.display_name)} <span class="opacity-50 text-xs">@${esc(u.username)}</span></span>
+        <button type="button" data-unblock="${u.id}" class="px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-700 hover:border-accent" data-i18n="btn_unblock">ปลดบัญชีดำ</button>
+      </li>`).join("")
+    : `<li class="text-sm opacity-50 py-3 text-center">${esc(t("blocklist_empty"))}</li>`;
+  $$("#blocklist-list [data-unblock]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api(`/api/blocks/${b.dataset.unblock}`, { method: "DELETE" });
+        toast(t("toast_unblocked"), "success", 1500);
+        renderBlocklist();
+      } catch (e) { toast(e.message, "info"); }
+    }));
+}
+
+/* พรีวิวรูปโปรไฟล์ในหน้าตั้งค่า (รูป หรือ emoji เมื่อยังไม่มีรูป) */
+function renderAvatarPreview() {
+  const p = state.profile;
+  $("#pf-avatar-preview").innerHTML = avatarHTML(state.user?.id, p.avatar, p.avatar_image,
+    "w-16 h-16 rounded-full", "text-4xl");
+  $("#pf-photo-remove").classList.toggle("hidden", !p.avatar_image);
+  $("#pf-photo-hint").classList.toggle("hidden", !p.avatar_image);
+}
+
+function setSettingsTab(tab) {
+  state.settingsTab = tab;
+  $$("#settings-tabs [data-stab]").forEach((b) => {
+    const active = b.dataset.stab === tab;
+    b.className = `px-4 py-1.5 rounded-full border-2 ${active
+      ? "border-accent accent-text font-semibold bg-white dark:bg-slate-900"
+      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 opacity-70"}`;
+  });
+  ["profile", "appearance", "notif", "account", "blocklist"].forEach((t) =>
+    $(`#stab-${t}`).classList.toggle("hidden", t !== tab));
+}
+
+function markLangPick(lang) {
+  $$("[data-lang-pick]").forEach((b) => {
+    const active = b.dataset.langPick === lang;
+    b.className = `py-3 rounded-xl border-2 font-semibold text-sm ${active
+      ? "border-accent accent-text accent-bg-soft"
+      : "border-slate-200 dark:border-slate-700 opacity-60"}`;
+  });
 }
 
 function markThemePick(theme) {
@@ -784,6 +1633,7 @@ async function saveProfile() {
     state.profile = await api("/api/profile", { method: "PUT", body });
     applyTheme(state.profile.theme);
     applyAccent(state.profile.accent);
+    renderOwnAvatar();
     toast(t("toast_profile_saved"), "success");
     loadDashboard();
   } catch (e) { toast(e.message, "info"); }
@@ -800,9 +1650,12 @@ function notifEnabled() {
 }
 
 function updateNotifUI() {
+  const icon = $("#notif-icon");
+  const label = $("#notif-label");
+  if (!icon || !label) return;
   const on = notifEnabled();
-  $("#notif-icon").textContent = on ? "🔔" : "🔕";
-  $("#notif-label").textContent = on ? t("notif_on") : t("notif_off");
+  icon.textContent = on ? "🔔" : "🔕";
+  label.textContent = on ? t("notif_on") : t("notif_off");
 }
 
 async function checkNotifications() {
@@ -873,10 +1726,11 @@ async function loadFriends() {
       <h3 class="text-sm font-semibold mb-2" data-i18n="incoming_req">คำขอเป็นเพื่อนที่ได้รับ</h3>
       ${data.incoming.map((r) => `
         <div class="flex items-center gap-3 py-1.5">
-          <span class="text-xl">${esc(r.avatar)}</span>
+          ${avatarHTML(r.id, r.avatar, r.avatar_image, "w-8 h-8 rounded-full", "text-xl")}
           <span class="flex-1 truncate text-sm">${esc(r.display_name)} <span class="opacity-50 text-xs">@${esc(r.username)}</span></span>
           <button data-accept="${r.request_id}" class="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold" data-i18n="accept">ยอมรับ</button>
           <button data-decline="${r.request_id}" class="px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-700" data-i18n="decline">ปฏิเสธ</button>
+          <button data-block="${r.id}" class="px-3 py-1.5 rounded-lg text-xs bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300 hover:brightness-95" title="${esc(t("btn_block"))}" data-i18n-title="btn_block">🚫</button>
         </div>`).join("")}
     </div>` : ""}
     ${data.outgoing.length ? `
@@ -884,7 +1738,7 @@ async function loadFriends() {
       <h3 class="text-sm font-semibold mb-2" data-i18n="outgoing_req">รอการยอมรับ</h3>
       ${data.outgoing.map((r) => `
         <div class="flex items-center gap-3 py-1.5">
-          <span class="text-xl opacity-60">${esc(r.avatar)}</span>
+          ${avatarHTML(r.id, r.avatar, r.avatar_image, "w-8 h-8 rounded-full", "text-xl opacity-60")}
           <span class="flex-1 truncate text-sm opacity-70">${esc(r.display_name)} <span class="opacity-50 text-xs">@${esc(r.username)}</span></span>
           <button data-decline="${r.request_id}" class="px-3 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-700" data-i18n="decline">ปฏิเสธ</button>
         </div>`).join("")}
@@ -906,17 +1760,27 @@ async function loadFriends() {
         loadFriends();
       } catch (e) { toast(e.message, "info"); }
     }));
+  $$("#friend-requests [data-block]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!(await confirmDialog(t("confirm_block"), { confirmText: t("btn_block") }))) return;
+      try {
+        await api(`/api/blocks/${b.dataset.block}`, { method: "POST" });
+        toast(t("toast_blocked"), "success", 1500);
+        loadFriends();
+      } catch (e) { toast(e.message, "info"); }
+    }));
 
   const el = $("#friend-list");
   el.innerHTML = data.friends.length ? data.friends.map((f) => `
     <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-100 dark:border-slate-800 flex items-center gap-3">
-      <span class="text-2xl">${esc(f.avatar)}</span>
+      ${avatarHTML(f.id, f.avatar, f.avatar_image, "w-9 h-9 rounded-full", "text-2xl")}
       <div class="flex-1 min-w-0">
         <div class="font-medium truncate text-sm">${esc(f.display_name)}</div>
         <div class="text-xs opacity-50 truncate">@${esc(f.username)}</div>
       </div>
       <button data-chat-user="${f.id}" data-chat-name="${esc(f.display_name)}" class="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-accent transition text-sm" title="${esc(t("btn_chat"))}">💬</button>
       <button data-unfriend="${f.id}" class="opacity-40 hover:opacity-100 hover:text-rose-500 text-sm" title="${esc(t("btn_unfriend"))}">🗑</button>
+      <button data-block="${f.id}" class="opacity-40 hover:opacity-100 hover:text-rose-500 text-sm" title="${esc(t("btn_block"))}" data-i18n-title="btn_block">🚫</button>
     </div>`).join("")
     : `<div class="opacity-50 text-sm p-6 bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center sm:col-span-2 lg:col-span-3">${esc(t("empty_friends"))}</div>`;
 
@@ -927,9 +1791,18 @@ async function loadFriends() {
     }));
   $$("#friend-list [data-unfriend]").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (!confirm(t("confirm_unfriend"))) return;
+      if (!(await confirmDialog(t("confirm_unfriend"), { confirmText: t("btn_unfriend") }))) return;
       try {
         await api(`/api/friends/${b.dataset.unfriend}`, { method: "DELETE" });
+        loadFriends();
+      } catch (e) { toast(e.message, "info"); }
+    }));
+  $$("#friend-list [data-block]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!(await confirmDialog(t("confirm_block"), { confirmText: t("btn_block") }))) return;
+      try {
+        await api(`/api/blocks/${b.dataset.block}`, { method: "POST" });
+        toast(t("toast_blocked"), "success", 1500);
         loadFriends();
       } catch (e) { toast(e.message, "info"); }
     }));
@@ -940,19 +1813,21 @@ async function loadFriends() {
 async function loadChatTab() {
   const [friendsData, groups] = await Promise.all([api("/api/friends"), api("/api/groups")]);
   const list = $("#chat-list");
-  const friendItems = friendsData.friends.map((f) => ({ kind: "dm", ref: f.id, name: f.display_name, avatar: f.avatar }));
+  const friendItems = friendsData.friends.map((f) => ({ kind: "dm", ref: f.id, name: f.display_name, avatar: f.avatar, avatar_image: f.avatar_image }));
   const groupItems = groups.map((g) => ({ kind: "group", ref: g.id, name: g.name, avatar: "👥" }));
   state.chatItems = { friendItems, groupItems };
 
   list.innerHTML = `
     ${friendItems.map((c, i) => `
       <button data-conv="dm:${c.ref}" data-i="${i}" class="w-full text-left px-3 py-2 flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition border-l-2">
-        <span>${esc(c.avatar)}</span><span class="truncate">${esc(c.name)}</span>
+        ${avatarHTML(c.ref, c.avatar, c.avatar_image, "w-6 h-6 rounded-full", "text-lg")}<span class="truncate flex-1">${esc(c.name)}</span>
+        <span data-unread="dm:${c.ref}" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold"></span>
       </button>`).join("")}
     <div class="px-3 pt-3 pb-1 text-xs opacity-50 font-semibold uppercase" data-i18n="chat_groups_label">${esc(t("chat_groups_label"))}</div>
     ${groupItems.map((c, i) => `
       <button data-conv="group:${c.ref}" data-g="${i}" class="w-full text-left px-3 py-2 flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition border-l-2">
-        <span>👥</span><span class="truncate">${esc(c.name)}</span>
+        <span>👥</span><span class="truncate flex-1">${esc(c.name)}</span>
+        <span data-unread="group:${c.ref}" class="hidden text-[10px] px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-bold"></span>
       </button>`).join("")}`;
 
   $$("#chat-list [data-conv]").forEach((b) =>
@@ -972,6 +1847,7 @@ async function loadChatTab() {
     $("#chat-messages").innerHTML = `<div class="h-full flex items-center justify-center opacity-40 text-sm" data-i18n="chat_pick">${esc(t("chat_pick"))}</div>`;
     applyI18n($("#chat-messages"));
   }
+  loadChatUnread();
 }
 
 function highlightConv(kind, ref) {
@@ -986,6 +1862,7 @@ function highlightConv(kind, ref) {
 async function openChat(kind, ref, name) {
   state.chat.peer = { kind, ref, name };
   state.chat.lastId = 0;
+  state.chat.readUpto = 0;
   $("#chat-messages").innerHTML = "";
   $("#chat-header").textContent = (kind === "group" ? "👥 " : "") + name;
   $("#chat-pick").classList.add("hidden");
@@ -997,27 +1874,60 @@ function chatBubble(m) {
   const mine = m.sender_id === state.user?.id;
   const time = (m.created_at || "").slice(11, 16);
   const showName = state.chat.peer?.kind === "group" && !mine;
+  // mark สถานะอ่าน (เฉพาะข้อความของเรา): ✓ ส่งแล้ว → ✓✓ อ่านแล้ว เมื่ออีกฝ่ายเปิดดู
+  const status = mine
+    ? ` <span data-msg-status="${m.id}">${(state.chat.readUpto || 0) >= m.id ? t("chat_read") : t("chat_sent")}</span>`
+    : "";
   return `<div class="flex ${mine ? "justify-end" : "justify-start"}">
-    <div class="max-w-[75%] ${mine ? "bg-accent text-white" : "bg-slate-100 dark:bg-slate-800"} rounded-2xl px-3.5 py-2 shadow-sm">
-      ${showName ? `<div class="text-[11px] opacity-60 mb-0.5">${esc(m.sender_avatar)} ${esc(m.sender_name)}</div>` : ""}
+    <div data-mid="${m.id}" class="max-w-[75%] ${mine ? "bg-accent text-white" : "bg-slate-100 dark:bg-slate-800"} rounded-2xl px-3.5 py-2 shadow-sm">
+      ${showName ? `<div class="text-[11px] opacity-60 mb-0.5 flex items-center gap-1">${avatarHTML(m.sender_id, m.sender_avatar, m.sender_avatar_image, "w-5 h-5 rounded-full inline-block")}${esc(m.sender_name)}</div>` : ""}
       <div class="text-sm break-words whitespace-pre-wrap">${esc(m.body)}</div>
-      <div class="text-[10px] mt-0.5 ${mine ? "text-white/70" : "opacity-50"} text-right">${time}</div>
+      <div class="text-[10px] mt-0.5 ${mine ? "text-white/70" : "opacity-50"} text-right">${time}${status}</div>
     </div>
   </div>`;
+}
+
+function updateMsgStatuses() {
+  const upto = state.chat.readUpto || 0;
+  $$("#chat-messages [data-msg-status]").forEach((s) => {
+    s.textContent = upto >= Number(s.dataset.msgStatus) ? t("chat_read") : t("chat_sent");
+  });
 }
 
 async function refreshChat(full = false) {
   const peer = state.chat.peer;
   if (!peer) return;
-  const msgs = await api(`/api/chat/${peer.kind}/${peer.ref}?after=${full ? 0 : state.chat.lastId}`);
-  if (!msgs.length) return;
+  const data = await api(`/api/chat/${peer.kind}/${peer.ref}?after=${full ? 0 : state.chat.lastId}`);
+  const msgs = data.messages || [];
+  const prevRead = state.chat.readUpto || 0;
+  state.chat.readUpto = data.read_upto || 0;
+  if (state.chat.readUpto !== prevRead) updateMsgStatuses();
   const el = $("#chat-messages");
   const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
   const fresh = msgs.filter((m) => m.id > state.chat.lastId);
-  if (!fresh.length) return;
-  el.insertAdjacentHTML("beforeend", fresh.map(chatBubble).join(""));
-  state.chat.lastId = Math.max(...fresh.map((m) => m.id));
-  if (full || nearBottom) el.scrollTop = el.scrollHeight;
+  if (fresh.length) {
+    el.insertAdjacentHTML("beforeend", fresh.map(chatBubble).join(""));
+    state.chat.lastId = Math.max(...fresh.map((m) => m.id));
+    if (full || nearBottom) el.scrollTop = el.scrollHeight;
+  }
+  loadChatUnread();
+}
+
+/* ---------- badge ยังไม่อ่านบนรายการแชท ---------- */
+
+async function loadChatUnread() {
+  const list = $("#chat-list");
+  if (!list || !list.querySelector("[data-conv]")) return; // รายการยังไม่ถูกวาด
+  try {
+    const data = await api("/api/chat/unread");
+    Array.from(list.querySelectorAll("[data-unread]")).forEach((s) => {
+      const [kind, ref] = s.dataset.unread.split(":");
+      const n = Number((kind === "dm" ? data.dm : data.group)[ref] || 0);
+      s.textContent = n || "";
+      s.classList.toggle("hidden", !n);
+      s.closest("[data-conv]")?.classList.toggle("font-semibold", !!n);
+    });
+  } catch { /* เงียบไว้ */ }
 }
 
 /* ---------- กลุ่ม + งานกลุ่ม ---------- */
@@ -1059,7 +1969,7 @@ async function openGroupDetail(gid) {
 
   $("#gd-members").innerHTML = detail.members.map((m) => `
     <li class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 dark:bg-slate-800/60 text-sm">
-      <span>${esc(m.avatar)}</span>
+      ${avatarHTML(m.user_id, m.avatar, m.avatar_image, "w-7 h-7 rounded-full", "text-lg")}
       <span class="font-medium">${esc(m.display_name)}</span>
       ${m.role === "owner" ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full accent-bg-soft accent-text font-bold">${esc(t("role_owner"))}</span>` : ""}
       ${detail.is_owner && m.user_id !== state.user?.id
@@ -1067,7 +1977,7 @@ async function openGroupDetail(gid) {
     </li>`).join("");
   $$("#gd-members [data-kick]").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (!confirm(t("confirm_kick"))) return;
+      if (!(await confirmDialog(t("confirm_kick"), { confirmText: t("kick") }))) return;
       try {
         await api(`/api/groups/${gid}/members/${b.dataset.kick}`, { method: "DELETE" });
         await openGroupDetail(gid);
@@ -1094,13 +2004,23 @@ async function renderKanban(gid) {
             <div class="font-medium text-sm mb-1">${esc(x.title)}</div>
             ${x.description ? `<div class="text-xs opacity-60 mb-1.5 line-clamp-2">${esc(x.description)}</div>` : ""}
             <div class="flex items-center gap-1.5 text-xs opacity-70">
-              ${x.assignee_avatar ? `<span>${esc(x.assignee_avatar)}</span>` : ""}
+              ${x.assignee_avatar ? avatarHTML(x.assignee_id, x.assignee_avatar, x.assignee_avatar_image, "w-5 h-5 rounded-full inline-block align-middle") : ""}
               <span class="truncate">${esc(x.assignee_name || "—")}</span>
               ${x.due_date ? `<span class="ml-auto whitespace-nowrap opacity-70">📅 ${x.due_date}</span>` : ""}
             </div>
+            <div class="text-[10px] opacity-50 mt-1 leading-tight">
+              <div>${esc(t("gtask_created_by", { name: x.created_by_name || "—" }))}</div>
+              <div>${x.updated_by_name
+                ? esc(t("gtask_updated_by", { name: x.updated_by_name }))
+                : esc(t("gtask_not_edited"))}</div>
+            </div>
+            ${x.attachments?.length ? `<button type="button" data-gedit="${x.id}"
+                class="mt-1.5 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 hover:opacity-80 transition"
+                title="${esc(t("attach_section"))}">${esc(t("attach_count_fmt", { n: x.attachments.length }))}</button>` : ""}
             <div class="flex gap-1 mt-2 pt-2 border-t border-slate-100 dark:border-slate-700">
               ${STAGES.findIndex((s) => s.key === x.status) > 0
                 ? `<button data-move="${x.id}" data-dir="-1" class="flex-1 py-1 rounded-lg border border-slate-200 dark:border-slate-600 text-xs hover:border-accent transition">◀</button>` : ""}
+              <button data-gedit="${x.id}" class="px-2 py-1 rounded-lg text-xs opacity-40 hover:opacity-100" title="${esc(t("btn_edit"))}">✏️</button>
               <button data-gdel="${x.id}" class="px-2 py-1 rounded-lg text-xs opacity-40 hover:opacity-100 hover:text-rose-500" title="${esc(t("delete"))}">🗑</button>
               ${STAGES.findIndex((s) => s.key === x.status) < STAGES.length - 1
                 ? `<button data-move="${x.id}" data-dir="1" class="flex-1 py-1 rounded-lg border border-slate-200 dark:border-slate-600 text-xs hover:border-accent transition">▶</button>` : ""}
@@ -1124,12 +2044,20 @@ async function renderKanban(gid) {
     }));
   $$("#kanban [data-gdel]").forEach((b) =>
     b.addEventListener("click", async () => {
-      if (!confirm(t("confirm_del_gtask"))) return;
+      if (!(await confirmDialog(t("confirm_del_gtask")))) return;
       try {
         await api(`/api/group-tasks/${b.dataset.gdel}`, { method: "DELETE" });
         toast(t("toast_gtask_deleted"), "success", 1500);
+        if (Number($("#gt-id").value) === Number(b.dataset.gdel)) {
+          $("#gtask-overlay").classList.remove("open");
+        }
         renderKanban(gid);
       } catch (e) { toast(e.message, "info"); }
+    }));
+  $$("#kanban [data-gedit]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const task = tasks.find((x) => x.id === Number(b.dataset.gedit));
+      if (task) openGtaskModal(task);
     }));
 }
 
@@ -1145,11 +2073,22 @@ function wire() {
   $("#sidebar-close").addEventListener("click", closeSidebar);
   $("#sidebar-backdrop").addEventListener("click", closeSidebar);
 
-  // ภาษา
-  $("#lang-toggle").addEventListener("click", switchLang);
+  // การ์ดชื่อผู้ใช้ → หน้าตั้งค่า
+  $("#sidebar-user").addEventListener("click", () => showView("settings"));
+
+  // หน้าตั้งค่า (แท็บย่อย + ภาษา)
+  $$("#settings-tabs [data-stab]").forEach((b) =>
+    b.addEventListener("click", () => setSettingsTab(b.dataset.stab)));
+  $$("[data-lang-pick]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (b.dataset.langPick !== CURRENT_LANG) setAppLang(b.dataset.langPick);
+    }));
 
   // การเงิน
   $("#fin-month").addEventListener("change", () => loadFinance());
+  $("#fin-year").addEventListener("change", () => loadFinance());
+  $$("#fin-mode [data-mode]").forEach((b) =>
+    b.addEventListener("click", () => setFinanceMode(b.dataset.mode)));
   $("#tx-type-expense").addEventListener("click", () => setTxType("expense"));
   $("#tx-type-income").addEventListener("click", () => setTxType("income"));
   $("#tx-form").addEventListener("submit", async (e) => {
@@ -1172,10 +2111,65 @@ function wire() {
     } catch (e2) { toast(e2.message, "info"); }
   });
 
+  // แดชบอร์ด: จัดการวิดเจ็ต (ปุ่มลิงก์/ฟอร์มเพิ่มลิงก์ผูกใน renderDashLinks เพราะ render แบบไดนามิก)
+  $("#widgets-edit").addEventListener("click", toggleDashWidgetsEdit);
+  $("#widget-new-btn").addEventListener("click", () => {
+    const form = $("#widget-new-form");
+    form.classList.toggle("hidden");
+    if (!form.classList.contains("hidden")) $("#widget-new-title").focus();
+  });
+  $$('input[name="widget-kind"]').forEach((r) =>
+    r.addEventListener("change", () => {
+      const isFeed = r.value === "feed" && r.checked;
+      $("#widget-new-body-wrap").classList.toggle("hidden", isFeed);
+      $("#widget-new-url-wrap").classList.toggle("hidden", !isFeed);
+    }));
+  $("#widget-new-cancel").addEventListener("click", () => {
+    $("#widget-new-form").classList.add("hidden");
+    $("#widget-new-title").value = "";
+    $("#widget-new-body").value = "";
+  });
+  $("#widget-new-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const kind = document.querySelector('input[name="widget-kind"]:checked').value;
+      const saved = await api("/api/dashboard/widgets", { method: "POST", body: {
+        widget_key: kind,
+        custom_title: $("#widget-new-title").value,
+        custom_body: kind === "feed" ? $("#widget-new-url").value : $("#widget-new-body").value,
+      }});
+      state.dashWidgets.push(saved);
+      $("#widget-new-form").classList.add("hidden");
+      $("#widget-new-title").value = "";
+      $("#widget-new-body").value = "";
+      $("#widget-new-url").value = "";
+      toast(t("toast_widget_added"), "success", 1500);
+      renderDashWidgets();
+    } catch (e2) { toast(e2.message, "info"); }
+  });
+
   // ตารางเวลา
-  $("#week-prev").addEventListener("click", () => { state.weekOffset--; loadSchedule(); });
-  $("#week-next").addEventListener("click", () => { state.weekOffset++; loadSchedule(); });
-  $("#week-today").addEventListener("click", () => { state.weekOffset = 0; loadSchedule(); });
+  $("#week-prev").addEventListener("click", () => {
+    if (state.schedMode === "month") shiftMonthCursor(-1);
+    else { state.weekOffset--; loadSchedule(); }
+  });
+  $("#week-next").addEventListener("click", () => {
+    if (state.schedMode === "month") shiftMonthCursor(1);
+    else { state.weekOffset++; loadSchedule(); }
+  });
+  $("#week-today").addEventListener("click", () => {
+    if (state.schedMode === "month") {
+      state.monthCursor = dsOf(new Date()).slice(0, 7);
+      $("#month-pick").value = state.monthCursor;
+      loadSchedule();
+    } else { state.weekOffset = 0; loadSchedule(); }
+  });
+  $("#month-pick").addEventListener("change", () => {
+    const v = $("#month-pick").value;
+    if (v) { state.monthCursor = v; loadSchedule(); }
+  });
+  $$("#sched-mode [data-mode]").forEach((b) =>
+    b.addEventListener("click", () => setSchedMode(b.dataset.mode)));
   $("#btn-add-event").addEventListener("click", () => openEventModal());
   $("#ev-cancel").addEventListener("click", closeEventModal);
   $("#modal-overlay").addEventListener("click", (e) => {
@@ -1203,7 +2197,8 @@ function wire() {
   });
   $("#ev-delete").addEventListener("click", async () => {
     const id = $("#ev-id").value;
-    if (!id || !confirm(t("confirm_del_ev"))) return;
+    if (!id) return;
+    if (!(await confirmDialog(t("confirm_del_ev")))) return;
     try {
       await api(`/api/events/${id}`, { method: "DELETE" });
       toast(t("toast_ev_deleted"), "success");
@@ -1212,23 +2207,31 @@ function wire() {
     } catch (e) { toast(e.message, "info"); }
   });
 
-  // สิ่งที่ต้องทำ
+  // สิ่งที่ต้องทำ (เพิ่ม/แก้ไข)
   $("#task-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const id = $("#task-id").value;
+    const body = {
+      title: $("#task-title").value,
+      priority: $("#task-priority").value,
+      due_date: $("#task-due").value,
+    };
     try {
-      await api("/api/tasks", {
-        method: "POST",
-        body: {
-          title: $("#task-title").value,
-          priority: $("#task-priority").value,
-          due_date: $("#task-due").value,
-        },
-      });
-      $("#task-title").value = "";
-      $("#task-due").value = "";
+      const saved = id
+        ? await api(`/api/tasks/${id}`, { method: "PUT", body })
+        : await api("/api/tasks", { method: "POST", body });
+      // อัปโหลดไฟล์ที่เลือกไว้ (ต่อท้ายหลังงานถูกบันทึกแล้ว)
+      await uploadFiles(`/api/tasks/${saved.id}/attachments`, state.pendingTaskFiles);
+      resetTaskForm();
       loadTodo();
     } catch (e2) { toast(e2.message, "info"); }
   });
+  $("#task-files").addEventListener("change", () => {
+    state.pendingTaskFiles.push(...$("#task-files").files);
+    $("#task-files").value = "";
+    renderTaskAttachmentsUI();
+  });
+  $("#task-cancel").addEventListener("click", resetTaskForm);
   $$("#task-filters [data-filter]").forEach((b) =>
     b.addEventListener("click", () => setTaskFilter(b.dataset.filter)));
 
@@ -1288,6 +2291,9 @@ function wire() {
       applyTheme(b.dataset.themePick);
       markThemePick(b.dataset.themePick);
       state.profile.theme = b.dataset.themePick;
+      // บันทึกทันที (ปุ่มธีมอยู่คนละแท็บกับปุ่มบันทึกโปรไฟล์)
+      api("/api/profile", { method: "PUT", body: { theme: b.dataset.themePick } })
+        .then((p) => { state.profile = p; }).catch(() => {});
       // วาดกราฟใหม่ให้ตรงสีธีม
       if ($("#view-finance").classList.contains("active")) loadFinance();
     }));
@@ -1296,8 +2302,46 @@ function wire() {
       applyAccent(s.dataset.accent);
       markAccent(s.dataset.accent);
       state.profile.accent = s.dataset.accent;
+      api("/api/profile", { method: "PUT", body: { accent: s.dataset.accent } })
+        .then((p) => { state.profile = p; }).catch(() => {});
     }));
   $("#profile-save").addEventListener("click", saveProfile);
+
+  // รูปโปรไฟล์ (อัปโหลด/ลบ — ไม่มีรูป fallback เป็น emoji)
+  $("#pf-photo-input").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      state.profile = await api("/api/profile/avatar", { method: "POST", body: fd });
+      toast(t("toast_profile_saved"), "success", 1500);
+      renderAvatarPreview();
+      renderOwnAvatar();
+    } catch (err) { toast(err.message, "info"); }
+  });
+  $("#pf-photo-remove").addEventListener("click", async () => {
+    try {
+      state.profile = await api("/api/profile/avatar", { method: "DELETE" });
+      toast(t("toast_profile_saved"), "success", 1500);
+      renderAvatarPreview();
+      renderOwnAvatar();
+    } catch (err) { toast(err.message, "info"); }
+  });
+
+  // บัญชีดำ: เพิ่มเข้าบัญชีดำด้วยชื่อผู้ใช้/อีเมล (บล็อกล่วงหน้าได้)
+  $("#blocklist-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const found = await api("/api/blocks", { method: "POST", body: {
+        identifier: $("#blocklist-identifier").value,
+      }});
+      toast(`${t("toast_blocked")} — ${found.display_name}`, "success", 2000);
+      $("#blocklist-identifier").value = "";
+      renderBlocklist();
+    } catch (err) { toast(err.message, "info"); }
+  });
 
   // การแจ้งเตือน
   $("#notif-toggle").addEventListener("click", async () => {
@@ -1380,35 +2424,91 @@ function wire() {
     try { await navigator.clipboard.writeText(code); toast(code, "success", 2000); } catch { /* ไม่อนุญาตก็ข้าม */ }
   });
 
-  // โมดัลงานกลุ่ม
-  $("#btn-add-gtask").addEventListener("click", () => {
-    const detail = state.groupDetail;
-    if (!detail) return;
-    $("#gt-assignee").innerHTML = `<option value="">${esc(t("gtask_assignee_none"))}</option>` +
-      detail.members.map((m) => `<option value="${m.user_id}">${esc(m.avatar)} ${esc(m.display_name)}</option>`).join("");
-    $("#gt-title").value = ""; $("#gt-desc").value = ""; $("#gt-due").value = "";
-    $("#gtask-overlay").classList.add("open");
-    $("#gt-title").focus();
-  });
+  // โมดัลงานกลุ่ม (เพิ่ม/แก้ไข)
+  $("#btn-add-gtask").addEventListener("click", () => openGtaskModal());
   $("#gt-cancel").addEventListener("click", () => $("#gtask-overlay").classList.remove("open"));
   $("#gtask-overlay").addEventListener("click", (e) => {
     if (e.target === $("#gtask-overlay")) $("#gtask-overlay").classList.remove("open");
   });
+  $("#gt-files").addEventListener("change", () => {
+    state.pendingGtaskFiles.push(...$("#gt-files").files);
+    $("#gt-files").value = "";
+    renderGtaskAttachmentsUI();
+  });
+  $("#gt-delete").addEventListener("click", async () => {
+    const id = $("#gt-id").value;
+    if (!id) return;
+    if (!(await confirmDialog(t("confirm_del_gtask")))) return;
+    try {
+      await api(`/api/group-tasks/${id}`, { method: "DELETE" });
+      toast(t("toast_gtask_deleted"), "success", 1500);
+      $("#gtask-overlay").classList.remove("open");
+      renderKanban(state.selectedGroup);
+    } catch (e2) { toast(e2.message, "info"); }
+  });
   $("#gtask-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!state.selectedGroup) return;
+    const gtId = $("#gt-id").value;
+    const body = {
+      title: $("#gt-title").value,
+      description: $("#gt-desc").value,
+      assignee_id: $("#gt-assignee").value || null,
+      due_date: $("#gt-due").value,
+    };
     try {
-      await api(`/api/groups/${state.selectedGroup}/tasks`, { method: "POST", body: {
-        title: $("#gt-title").value,
-        description: $("#gt-desc").value,
-        assignee_id: $("#gt-assignee").value || null,
-        due_date: $("#gt-due").value,
-      } });
+      const saved = gtId
+        ? await api(`/api/group-tasks/${gtId}`, { method: "PUT", body })
+        : await api(`/api/groups/${state.selectedGroup}/tasks`, { method: "POST", body });
+      // อัปโหลดไฟล์ที่เลือกไว้ (ต่อท้ายหลังงานถูกบันทึกแล้ว)
+      await uploadFiles(`/api/group-tasks/${saved.id}/attachments`, state.pendingGtaskFiles);
       $("#gtask-overlay").classList.remove("open");
       toast(t("toast_saved_short"), "success", 1500);
       renderKanban(state.selectedGroup);
     } catch (e2) { toast(e2.message, "info"); }
   });
+}
+
+/* ---------- โมดัลงานกลุ่ม: เพิ่ม / แก้ไข ---------- */
+
+function renderGtaskAttachmentsUI() {
+  renderAttachmentList($("#gt-attachments"),
+    state.editGtaskAttachments, state.pendingGtaskFiles, (deletedId) => {
+      if (deletedId) {
+        state.editGtaskAttachments = state.editGtaskAttachments.filter((a) => a.id !== deletedId);
+      }
+      renderGtaskAttachmentsUI();
+    });
+}
+
+function openGtaskModal(task = null) {
+  const detail = state.groupDetail;
+  if (!detail) return;
+  $("#gt-assignee").innerHTML = `<option value="">${esc(t("gtask_assignee_none"))}</option>` +
+    detail.members.map((m) => `<option value="${m.user_id}">${esc(m.avatar)} ${esc(m.display_name)}</option>`).join("");
+  state.pendingGtaskFiles = [];
+  $("#gt-files").value = "";
+  if (task) { // โหมดแก้ไข
+    $("#gtask-modal-title").dataset.i18n = "modal_edit_gtask";
+    $("#gtask-modal-title").textContent = t("modal_edit_gtask");
+    $("#gt-id").value = task.id;
+    $("#gt-title").value = task.title;
+    $("#gt-desc").value = task.description || "";
+    $("#gt-assignee").value = task.assignee_id ?? "";
+    $("#gt-due").value = task.due_date || "";
+    state.editGtaskAttachments = [...(task.attachments || [])];
+    $("#gt-delete").classList.remove("hidden");
+  } else { // โหมดเพิ่มงาน
+    $("#gtask-modal-title").dataset.i18n = "btn_add_gtask";
+    $("#gtask-modal-title").textContent = t("btn_add_gtask");
+    $("#gt-id").value = "";
+    $("#gt-title").value = ""; $("#gt-desc").value = ""; $("#gt-due").value = "";
+    state.editGtaskAttachments = [];
+    $("#gt-delete").classList.add("hidden");
+  }
+  renderGtaskAttachmentsUI();
+  $("#gtask-overlay").classList.add("open");
+  $("#gt-title").focus();
 }
 
 async function init() {
@@ -1422,7 +2522,7 @@ async function init() {
   state.user = await api("/api/auth/me").catch(() => null);
   if (!state.user) return;
   $("#sidebar-username").textContent = state.user.display_name || state.user.username;
-  $("#sidebar-avatar").textContent = state.profile.avatar || "🙂";
+  renderOwnAvatar();
   // ลิงก์หน้าพอร์ตโฟลิโอชี้ไปที่ /portfolio/<username>
   $$("[data-portfolio-link]").forEach((a) =>
     a.href = `/portfolio/${encodeURIComponent(state.user.username)}`);
@@ -1437,7 +2537,7 @@ async function init() {
     document.title = t("doc_title");
     updateNotifUI();
   }
-  $("#sidebar-avatar").textContent = state.profile.avatar || "🙂";
+  renderOwnAvatar();
   showView("dashboard");
   checkTasksDueToday();
   checkNotifications();
