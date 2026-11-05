@@ -2103,5 +2103,10 @@ ensure_demo_account()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
-    print(f"\n  LifeHub กำลังรันที่ http://127.0.0.1:{port}\n")
-    app.run(host="127.0.0.1", port=port, debug=False)
+    # HOST=0.0.0.0 เพื่อให้มือถือใน WiFi เดียวกันเข้าถึงได้ (แอป PWA / Capacitor)
+    # ปิดการเข้าถึงจากภายนอกได้ด้วย HOST=127.0.0.1 ใน .env
+    host = os.environ.get("HOST", "0.0.0.0")
+    print(f"\n  LifeHub กำลังรันที่ http://{host}:{port}")
+    if host == "0.0.0.0":
+        print("  มือถือใน WiFi เดียวกันเข้าได้ที่ http://<IP-ของเครื่องนี้>:%d\n" % port)
+    app.run(host=host, port=port, debug=False)

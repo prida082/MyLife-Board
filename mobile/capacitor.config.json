@@ -1,0 +1,9 @@
+{
+  "appId": "com.lifehub.app",
+  "appName": "LifeHub",
+  "webDir": "www",
+  "server": {
+    "url": "http://10.209.112.135:5000",
+    "cleartext": true
+  }
+}

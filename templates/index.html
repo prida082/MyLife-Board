@@ -4,7 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LifeHub — แดชบอร์ดส่วนตัว</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏠</text></svg>" />
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png" />
+  <!-- PWA -->
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f1f5f9" />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f172a" />
+  <meta name="description" content="รวมเครื่องมือจัดการชีวิตส่วนตัว ทั้งการเงิน ตารางเวลา งาน สภาพอากาศ ข่าว และพอร์ตโฟลิโอ ไว้ที่เดียว" />
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LifeHub" />
   <link rel="stylesheet" href="/static/vendor/fonts/fonts.css" />
   <script src="/static/vendor/tailwind.js"></script>
   <script src="/static/vendor/chart.umd.min.js"></script>
@@ -698,5 +708,6 @@
 
   <script src="/static/js/i18n.js"></script>
   <script src="/static/js/app.js"></script>
+  <script src="/static/js/pwa.js" defer></script>
 </body>
 </html>

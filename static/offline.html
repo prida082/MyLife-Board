@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ออฟไลน์ — LifeHub</title>
+  <link rel="icon" href="/static/icons/icon-192.png" />
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #f1f5f9;
+      color: #1e293b;
+      text-align: center;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0f172a; color: #e2e8f0; }
+    }
+    .card { padding: 2rem 1.5rem; max-width: 24rem; }
+    img { width: 96px; height: 96px; border-radius: 22px; margin-bottom: 1rem; }
+    h1 { font-size: 1.35rem; margin: 0 0 .5rem; }
+    p { margin: .25rem 0; color: #64748b; }
+    @media (prefers-color-scheme: dark) { p { color: #94a3b8; } }
+    button {
+      margin-top: 1.25rem;
+      padding: .65rem 1.5rem;
+      border: 0;
+      border-radius: .75rem;
+      background: linear-gradient(135deg, #6366f1, #0ea5e9);
+      color: #fff;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img src="/static/icons/icon-192.png" alt="LifeHub" />
+    <h1>ไม่มีการเชื่อมต่ออินเทอร์เน็ต</h1>
+    <p>ตรวจสอบว่าเครื่องเซิร์ฟเวอร์ LifeHub เปิดอยู่ แล้วลองใหม่อีกครั้ง</p>
+    <p style="margin-top:1rem; font-size:.9rem;">No connection — make sure the LifeHub server is running, then try again.</p>
+    <button onclick="location.reload()">ลองใหม่ / Retry</button>
+  </div>
+</body>
+</html>

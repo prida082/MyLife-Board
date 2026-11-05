@@ -24,4 +24,12 @@ desktop.ini
 .vscode/
 .zcode/
 
+# ===== Mobile (Capacitor / Android) =====
+mobile/node_modules/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/capacitor-cordova-android-plugins/build/
+mobile/android/local.properties
+
 # หมายเหตุ: static/vendor/ ตั้งใจ commit ไว้ (ไลบรารี self-hosted — ผู้ clone ใหม่ต้องมีเพื่อใช้งาน offline)

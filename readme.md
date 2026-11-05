@@ -181,6 +181,36 @@ LifeHub/
 
 ---
 
+## 📱 ใช้งานบนมือถือ (PWA + แอป Android)
+
+### วิธีที่ 1 — ติดตั้งเป็น PWA (ไม่ต้อง build อะไร)
+
+โปรเจคนี้เป็น **Progressive Web App** เต็มรูปแบบแล้ว (manifest + service worker + ไอคอนใน `static/`)
+
+1. รันเซิร์ฟเวอร์: `python app.py` (bind ที่ `0.0.0.0` ให้มือถือใน WiFi เดียวกันเข้าถึงได้ — เปลี่ยนได้ด้วย `HOST=127.0.0.1` ใน `.env`)
+2. เปิด Chrome บนมือถือไปที่ `http://<IP-ของ-PC>:5000`
+3. เมนู ⋮ → **"เพิ่มไปยังหน้าหลัก" / "Add to Home screen"** — ได้ไอคอนเปิดเต็มจอเหมือนแอป
+4. ใน Chrome เดสก์ท็อปก็กดติดตั้งได้จากไอคอน ⊕ ใน address bar
+
+> Service worker แคชไฟล์ static ทั้งหมด (เปิดครั้งต่อไปเร็วขึ้น) และหน้า HTML จะ fallback เป็นหน้าแจ้งเตือนออฟไลน์เมื่อเซิร์ฟเวอร์ปิด · แก้โค้ดแล้วข้อมูลเก่าค้าง? เพิ่มเลขเวอร์ชัน `CACHE` ใน `static/sw.js`
+
+### วิธีที่ 2 — แอป Android จริง (Capacitor ใน `mobile/`)
+
+โฟลเดอร์ `mobile/` เป็น "เปลือก" WebView ที่โหลดเว็บจากเซิร์ฟเวอร์โดยตรง — ข้อมูล/บัญชีอยู่ที่เซิร์ฟเวอร์เดิมทั้งหมด รายละเอียดครบใน [`mobile/README.md`](mobile/README.md) สรุปสั้น:
+
+```bash
+cd mobile
+npm install                      # ครั้งแรก
+npx cap add android              # ครั้งแรก (ถ้ายังไม่มี android/)
+cd android && ./gradlew assembleDebug
+```
+
+ได้ APK ที่ `mobile/android/app/build/outputs/apk/debug/app-debug.apk` (ต้องแก้ IP ใน `mobile/capacitor.config.json` → `server.url` ให้ตรงกับเครื่อง PC ก่อน build)
+
+> ต้องมี JDK 17 (`JAVA_HOME`) และ Android SDK — เปลี่ยนเป็น URL สาธารณะ (https) เมื่อ deploy ขึ้นอินเทอร์เน็ตเพื่อใช้นอกบ้านได้
+
+---
+
 ## 📄 License
 
 MIT

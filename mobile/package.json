@@ -1,0 +1,19 @@
+{
+  "name": "lifehub-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "LifeHub Android app (Capacitor WebView ชี้ไปที่เซิร์ฟเวอร์ Flask)",
+  "scripts": {
+    "sync": "cap sync",
+    "open": "cap open android",
+    "apk": "cd android && gradlew.bat assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.2.0"
+  }
+}
