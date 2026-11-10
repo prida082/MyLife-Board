@@ -2,6 +2,7 @@
 import os
 import re
 import secrets
+import time
 from datetime import date, timedelta
 from functools import wraps
 from pathlib import Path
@@ -43,6 +44,10 @@ app.config["SECRET_KEY"] = _get_secret_key()
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 # ไฟล์แนบ: จำกัดขนาดรวมต่อคำขอ 16MB (รายไฟล์ 10MB ตรวจใน endpoint แนบไฟล์)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+# คุกกี้เซสชัน: SameSite=Lax บล็อกการส่งคุกกี้จากเว็บอื่น (กัน CSRF พื้นฐาน)
+# และ HttpOnly กัน JavaScript อ่านคุกกี้ (ค่า default ของ Flask อยู่แล้ว ตั้งชัดเจนเผื่ออ่าน)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
 # ให้แก้ไฟล์ template แล้วเห็นผลทันทีโดยไม่ต้องรีสตาร์ท (โหลดใหม่เมื่อไฟล์เปลี่ยน)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 
@@ -51,6 +56,9 @@ TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,20}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 URL_RE = re.compile(r"^https?://[^\s]+\.[^\s]+$")
+# scheme แบบมีโคลอนแต่ไม่มี "://" (เช่น mailto:, tel:) — จับมาตรวจก่อนเติม https://
+URL_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.\-]*):", re.I)
+SAFE_URL_SCHEMES = ("http", "https", "mailto", "tel")
 
 # นามสกุลไฟล์แนบที่อนุญาต (รูปภาพ + เอกสารทั่วไป)
 ALLOWED_ATTACH_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "pdf", "txt", "csv",
@@ -71,6 +79,8 @@ MESSAGES = {
         "username_taken": "ชื่อผู้ใช้นี้ถูกใช้แล้ว กรุณาเลือกชื่ออื่น",
         "email_taken": "อีเมลนี้ถูกใช้สมัครแล้ว กรุณาใช้อีเมลอื่น",
         "login_failed": "ชื่อผู้ใช้/อีเมล หรือรหัสผ่านไม่ถูกต้อง",
+        "login_locked": "ลองเข้าสู่ระบบผิดหลายครั้งเกินไป — กรุณารอ 10 นาทีแล้วลองใหม่",
+        "register_limited": "สมัครสมาชิกจากอุปกรณ์นี้บ่อยเกินไป — กรุณารอสักครู่แล้วลองใหม่",
         "type_invalid": "ประเภทต้องเป็น income หรือ expense",
         "amount_number": "จำนวนเงินต้องเป็นตัวเลข",
         "amount_min": "จำนวนเงินต้องไม่ต่ำกว่า {min}",
@@ -134,6 +144,8 @@ MESSAGES = {
         "username_taken": "This username is already taken",
         "email_taken": "This email is already registered",
         "login_failed": "Incorrect username/email or password",
+        "login_locked": "Too many failed login attempts — please wait 10 minutes and try again",
+        "register_limited": "Too many sign-ups from this device — please try again later",
         "type_invalid": "Type must be income or expense",
         "amount_number": "Amount must be a number",
         "amount_min": "Amount must be at least {min}",
@@ -277,8 +289,31 @@ def row_dict(row):
 
 # ---------- auth (สมัคร/เข้าสู่ระบบ/ออกจากระบบ) ----------
 
+# ---------- จำกัดความถี่ login/register (in-memory — พอสำหรับแอปส่วนตัว) ----------
+LOGIN_MAX_FAILS = 5   # รหัสผ่านผิดได้ 5 ครั้ง...
+LOGIN_WINDOW = 600    # ...ภายใน 10 นาที แล้วจะถูกพักจนครบหน้าต่าง
+REGISTER_MAX = 10     # สมัครได้สูงสุด 10 บัญชีต่อ IP ต่อชั่วโมง
+REGISTER_WINDOW = 3600
+_attempts: dict = {}  # key -> [timestamp, ...] ความพยายามที่ยังไม่หมดหน้าต่าง
+
+
+def _recent_hits(key: str, window: float) -> int:
+    """จำนวนความพยายามที่ยังอยู่ในหน้าต่างเวลา (เก็บเฉพาะที่ยังไม่หมดอายุ)"""
+    now = time.time()
+    hits = [t for t in _attempts.get(key, []) if now - t < window]
+    _attempts[key] = hits
+    if len(_attempts) > 5000:  # กัน dict โตไม่จำกัด — ล้าง key ที่หมดอายุทิ้ง
+        longest = max(window, LOGIN_WINDOW)
+        for k in [k for k, v in _attempts.items()
+                  if not v or now - v[-1] >= longest]:
+            _attempts.pop(k, None)
+    return len(hits)
+
+
 @app.post("/api/auth/register")
 def auth_register():
+    if _recent_hits(f"register:{request.remote_addr}", REGISTER_WINDOW) >= REGISTER_MAX:
+        return errm("register_limited", 429)
     b = body()
     username = (b.get("username") or "").strip().lower()
     email = (b.get("email") or "").strip().lower()
@@ -316,12 +351,17 @@ def auth_login():
     b = body()
     identifier = (b.get("username") or "").strip().lower()  # ชื่อผู้ใช้ หรือ อีเมล
     password = b.get("password") or ""
+    key = f"login:{request.remote_addr}:{identifier}"
+    if _recent_hits(key, LOGIN_WINDOW) >= LOGIN_MAX_FAILS:
+        return errm("login_locked", 429)
     row = g.db.execute(
         "SELECT * FROM users WHERE username=? OR email=?", (identifier, identifier)
     ).fetchone()
     # ข้อความเดียวกันทั้งกรณีไม่มีบัญชี/รหัสผ่านผิด กันการเดาชื่อผู้ใช้
     if not row or not check_password_hash(row["password_hash"], password):
+        _attempts.setdefault(key, []).append(time.time())  # นับเฉพาะครั้งที่พลาด
         return errm("login_failed", 401)
+    _attempts.pop(key, None)  # เข้าสำเร็จ — เคลียร์ตัวนับ
     session["uid"] = row["id"]
     session.permanent = True
     return ok({"id": row["id"], "username": row["username"], "email": row["email"],
@@ -544,8 +584,17 @@ MAX_DASH_LINKS = 12
 
 
 def _clean_link_url(v):
-    """ตรวจและปรับรูปแบบ URL — เติม https:// อัตโนมัติถ้าไม่ระบุ scheme"""
+    """ตรวจและปรับรูปแบบ URL — เติม https:// อัตโนมัติถ้าไม่ระบุ scheme
+    ยอมรับเฉพาะ http/https (+ mailto/tel ที่คลิกแล้วไม่รันสคริปต์)
+    ปฏิเสธ scheme อื่นชัดเจน เช่น javascript:, data: — กัน XSS ผ่าน href"""
     url = (v or "").strip()
+    m = URL_SCHEME_RE.match(url)
+    if m:
+        scheme = m.group(1).lower()
+        if scheme not in SAFE_URL_SCHEMES:
+            raise ValueError(msg("link_url_invalid"))
+        if scheme in ("mailto", "tel"):
+            return url
     if url and "://" not in url:
         url = "https://" + url
     if not url or len(url) > 500 or not URL_RE.match(url):
@@ -1168,6 +1217,12 @@ def add_portfolio():
     title = (b.get("title") or "").strip()
     if not title:
         return errm("item_title_required")
+    link = (b.get("link") or "").strip()
+    if link:
+        try:
+            link = _clean_link_url(link)  # ปฏิเสธ javascript: ฯลฯ — ลิงก์ถูกคลิกจากหน้าสาธารณะ
+        except ValueError as e:
+            return err(str(e))
     max_sort = g.db.execute(
         "SELECT COALESCE(MAX(sort_order),0) s FROM portfolio_items WHERE user_id=?",
         (g.uid,)).fetchone()["s"]
@@ -1175,7 +1230,7 @@ def add_portfolio():
         "INSERT INTO portfolio_items (user_id, title, description, tags, link, image_url, sort_order)"
         " VALUES (?,?,?,?,?,?,?)",
         (g.uid, title, (b.get("description") or "").strip(), (b.get("tags") or "").strip(),
-         (b.get("link") or "").strip(), (b.get("image_url") or "").strip(), max_sort + 1))
+         link, (b.get("image_url") or "").strip(), max_sort + 1))
     g.db.commit()
     return ok(row_dict(g.db.execute("SELECT * FROM portfolio_items WHERE id=?", (cur.lastrowid,)).fetchone()))
 
@@ -1188,13 +1243,19 @@ def update_portfolio(iid):
                        (iid, g.uid)).fetchone()
     if not row:
         return errm("item_not_found", 404)
+    link = (b.get("link") if b.get("link") is not None else row["link"]).strip()
+    if link:
+        try:
+            link = _clean_link_url(link)  # ตรวจซ้ำทุกครั้ง — แถมทำความสะอาดแถวเก่าที่แก้ผ่านหน้าเว็บ
+        except ValueError as e:
+            return err(str(e))
     g.db.execute(
         "UPDATE portfolio_items SET title=?, description=?, tags=?, link=?, image_url=?"
         " WHERE id=? AND user_id=?",
         ((b.get("title") or row["title"]).strip() or row["title"],
          (b.get("description") if b.get("description") is not None else row["description"]).strip(),
          (b.get("tags") if b.get("tags") is not None else row["tags"]).strip(),
-         (b.get("link") if b.get("link") is not None else row["link"]).strip(),
+         link,
          (b.get("image_url") if b.get("image_url") is not None else row["image_url"]).strip(),
          iid, g.uid))
     g.db.commit()
@@ -1371,6 +1432,11 @@ def add_contact():
         label, value, link = _clean_contact(body())
     except ValueError:
         return errm("item_title_required")
+    if link:
+        try:
+            link = _clean_link_url(link)  # ลิงก์ติดต่อถูกคลิกจากหน้า portfolio สาธารณะ
+        except ValueError as e:
+            return err(str(e))
     max_sort = g.db.execute(
         "SELECT COALESCE(MAX(sort_order),0) s FROM portfolio_contacts WHERE user_id=?",
         (g.uid,)).fetchone()["s"]
@@ -1398,6 +1464,11 @@ def update_contact(cid):
         })
     except ValueError:
         return errm("item_title_required")
+    if link:
+        try:
+            link = _clean_link_url(link)  # ตรวจซ้ำทุกครั้ง — ทำความสะอาดแถวเก่าด้วย
+        except ValueError as e:
+            return err(str(e))
     g.db.execute("UPDATE portfolio_contacts SET label=?, value=?, link=? WHERE id=? AND user_id=?",
                  (label, value, link, cid, g.uid))
     g.db.commit()

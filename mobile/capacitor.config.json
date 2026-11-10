@@ -3,7 +3,7 @@
   "appName": "LifeHub",
   "webDir": "www",
   "server": {
-    "url": "http://10.209.112.135:5000",
+    "url": "http://10.49.122.135:5000",
     "cleartext": true
   }
 }
