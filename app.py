@@ -2,6 +2,7 @@
 import os
 import re
 import secrets
+import sys
 import time
 from datetime import date, timedelta
 from functools import wraps
@@ -76,6 +77,7 @@ MESSAGES = {
         "username_invalid": "ชื่อผู้ใช้ต้องเป็นภาษาอังกฤษ/ตัวเลข/ขีดล่าง ยาว 3–20 ตัวอักษร",
         "email_invalid": "รูปแบบอีเมลไม่ถูกต้อง",
         "password_short": "รหัสผ่านต้องยาวอย่างน้อย 6 ตัวอักษร",
+        "password_long": "รหัสผ่านต้องไม่เกิน 128 ตัวอักษร",
         "username_taken": "ชื่อผู้ใช้นี้ถูกใช้แล้ว กรุณาเลือกชื่ออื่น",
         "email_taken": "อีเมลนี้ถูกใช้สมัครแล้ว กรุณาใช้อีเมลอื่น",
         "login_failed": "ชื่อผู้ใช้/อีเมล หรือรหัสผ่านไม่ถูกต้อง",
@@ -141,6 +143,7 @@ MESSAGES = {
         "username_invalid": "Username must be 3–20 English letters, numbers, or underscores",
         "email_invalid": "Invalid email format",
         "password_short": "Password must be at least 6 characters",
+        "password_long": "Password must be at most 128 characters",
         "username_taken": "This username is already taken",
         "email_taken": "This email is already registered",
         "login_failed": "Incorrect username/email or password",
@@ -326,6 +329,8 @@ def auth_register():
         return errm("email_invalid")
     if len(password) < 6:
         return errm("password_short")
+    if len(password) > 128:
+        return errm("password_long")
 
     if g.db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
         return errm("username_taken", 409)
@@ -366,6 +371,32 @@ def auth_login():
     session.permanent = True
     return ok({"id": row["id"], "username": row["username"], "email": row["email"],
                "display_name": row["display_name"]})
+
+
+@app.post("/api/auth/password")
+@login_required
+def auth_change_password():
+    """เปลี่ยนรหัสผ่าน — ต้องยืนยันรหัสผ่านปัจจุบันก่อน จำกัดความผิดพลาด
+    5 ครั้ง/10 นาที/ผู้ใช้ กันการเดารหัสเก่าเมื่อเครื่องถูกข้ามือ"""
+    key = f"pwchange:{g.uid}"
+    if _recent_hits(key, LOGIN_WINDOW) >= LOGIN_MAX_FAILS:
+        return errm("login_locked", 429)
+    b = body()
+    current = b.get("current_password") or ""
+    new = b.get("new_password") or ""
+    row = g.db.execute("SELECT password_hash FROM users WHERE id=?", (g.uid,)).fetchone()
+    if not row or not check_password_hash(row["password_hash"], current):
+        _attempts.setdefault(key, []).append(time.time())
+        return errm("login_failed", 401)
+    if len(new) < 6:
+        return errm("password_short")
+    if len(new) > 128:
+        return errm("password_long")
+    g.db.execute("UPDATE users SET password_hash=? WHERE id=?",
+                 (generate_password_hash(new), g.uid))
+    g.db.commit()
+    _attempts.pop(key, None)
+    return ok()
 
 
 @app.post("/api/auth/logout")
@@ -1917,7 +1948,7 @@ def groups_list():
 @login_required
 def groups_create():
     b = body()
-    name = (b.get("name") or "").strip()
+    name = (b.get("name") or "").strip()[:60]
     if not name:
         return errm("group_name_required")
     cur = g.db.execute(
@@ -2177,6 +2208,8 @@ if __name__ == "__main__":
     # HOST=0.0.0.0 เพื่อให้มือถือใน WiFi เดียวกันเข้าถึงได้ (แอป PWA / Capacitor)
     # ปิดการเข้าถึงจากภายนอกได้ด้วย HOST=127.0.0.1 ใน .env
     host = os.environ.get("HOST", "0.0.0.0")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(f"\n  LifeHub กำลังรันที่ http://{host}:{port}")
     if host == "0.0.0.0":
         print("  มือถือใน WiFi เดียวกันเข้าได้ที่ http://<IP-ของเครื่องนี้>:%d\n" % port)

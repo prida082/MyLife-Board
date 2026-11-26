@@ -167,6 +167,13 @@ const I18N = {
     btn_register: "สมัครสมาชิก",
     reg_note: "สมัครเสร็จจะได้ข้อมูลตัวอย่างไว้ลองใช้งานทันที ลบหรือแก้ไขได้ทุกอย่างจากในแอป",
     password_mismatch: "รหัสผ่านทั้งสองช่องไม่ตรงกัน",
+    pw_change_title: "🔒 เปลี่ยนรหัสผ่าน",
+    pw_current: "รหัสผ่านปัจจุบัน",
+    pw_new: "รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)",
+    pw_new2: "ยืนยันรหัสผ่านใหม่",
+    btn_change_password: "เปลี่ยนรหัสผ่าน",
+    pw_changed: "เปลี่ยนรหัสผ่านสำเร็จแล้ว 🔒",
+    pw_new_mismatch: "รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน",
 
     // หน้าพอร์ตโฟลิโอสาธารณะ
     pf_heading_skills: "💪 ทักษะ", pf_heading_items: "📁 ผลงาน",
@@ -407,6 +414,13 @@ const I18N = {
     btn_register: "Sign up",
     reg_note: "New accounts come with sample data to explore — everything can be edited or deleted later",
     password_mismatch: "Passwords do not match",
+    pw_change_title: "🔒 Change password",
+    pw_current: "Current password",
+    pw_new: "New password (min 6 characters)",
+    pw_new2: "Confirm new password",
+    btn_change_password: "Change password",
+    pw_changed: "Password changed 🔒",
+    pw_new_mismatch: "New passwords do not match",
 
     pf_heading_skills: "💪 Skills", pf_heading_items: "📁 Projects",
     pf_empty_skills: "No skills added yet", pf_empty_items: "No projects yet",

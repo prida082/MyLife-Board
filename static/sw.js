@@ -7,7 +7,7 @@
  */
 "use strict";
 
-const CACHE = "lifehub-v1";
+const CACHE = "lifehub-v2";
 const OFFLINE_URL = "/static/offline.html";
 
 /* ไฟล์ที่ต้องมีในแคชตั้งแต่ติดตั้ง */

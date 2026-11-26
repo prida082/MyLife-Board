@@ -6,6 +6,10 @@ __pycache__/
 venv/
 .pytest_cache/
 
+# ===== Android / Gradle (เพิ่มเติม) =====
+.gradle/
+*.iml
+
 # ===== Environment / ความลับ =====
 .env
 

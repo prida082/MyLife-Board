@@ -2365,6 +2365,19 @@ function wire() {
     window.location.href = "/login";
   });
 
+  // เปลี่ยนรหัสผ่าน (⚙️ ตั้งค่า → บัญชี)
+  $("#pw-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const cur = $("#pw-current").value, nw = $("#pw-new").value, nw2 = $("#pw-new2").value;
+    if (nw !== nw2) { toast(t("pw_new_mismatch"), "info"); return; }
+    try {
+      await api("/api/auth/password", { method: "POST", body: {
+        current_password: cur, new_password: nw } });
+      $("#pw-form").reset();
+      toast(t("pw_changed"), "success", 2500);
+    } catch (err) { toast(err.message, "info"); }
+  });
+
   // ===== ชุมชน =====
   $$("#community-tabs [data-ctab]").forEach((b) =>
     b.addEventListener("click", () => setCommunityTab(b.dataset.ctab)));

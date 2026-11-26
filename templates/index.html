@@ -583,6 +583,24 @@
             <button id="logout-btn"
                class="w-full py-3 rounded-xl font-semibold text-sm bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300 hover:brightness-95 transition" data-i18n="logout">ออกจากระบบ</button>
           </div>
+          <div class="bg-white dark:bg-slate-900 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-800 space-y-3 md:col-span-2">
+            <h2 class="font-semibold" data-i18n="pw_change_title">🔒 เปลี่ยนรหัสผ่าน</h2>
+            <form id="pw-form" class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <div>
+                <label class="text-sm opacity-70" data-i18n="pw_current">รหัสผ่านปัจจุบัน</label>
+                <input type="password" id="pw-current" class="input mt-1" autocomplete="current-password" required />
+              </div>
+              <div>
+                <label class="text-sm opacity-70" data-i18n="pw_new">รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)</label>
+                <input type="password" id="pw-new" class="input mt-1" autocomplete="new-password" required />
+              </div>
+              <div>
+                <label class="text-sm opacity-70" data-i18n="pw_new2">ยืนยันรหัสผ่านใหม่</label>
+                <input type="password" id="pw-new2" class="input mt-1" autocomplete="new-password" required />
+              </div>
+              <button type="submit" class="btn-accent px-4 py-2.5 rounded-xl font-semibold text-sm md:col-span-3 justify-self-start">🔒 <span data-i18n="btn_change_password">เปลี่ยนรหัสผ่าน</span></button>
+            </form>
+          </div>
         </div>
 
         <!-- แท็บ: บัญชีดำ -->
